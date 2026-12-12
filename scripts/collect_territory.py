@@ -105,7 +105,7 @@ def _validated_discovery(discovery, store, area):
 
 
 def main(argv=None, *, boundary_adapter=None, extract_adapter=None, statistics_adapter=None,
-         parser=None, session=None):
+         parser=None, session=None, result_callback=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("territory")
     cli.add_argument("--store", type=Path, default=ROOT / "data" / "analysis")
@@ -126,7 +126,10 @@ def main(argv=None, *, boundary_adapter=None, extract_adapter=None, statistics_a
     def finish(document, status):
         _journal(journal_path, {**record, "status": status, "result": document,
                                 "finished_at": datetime.now(timezone.utc).isoformat()})
-        print(json.dumps(document, ensure_ascii=False, indent=2))
+        if result_callback is None:
+            print(json.dumps(document, ensure_ascii=False, indent=2))
+        else:
+            result_callback(document)
         return 0 if status == "succeeded" else 2
 
     store = SnapshotStore(args.store)

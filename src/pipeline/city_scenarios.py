@@ -13,14 +13,15 @@ from shapely.geometry import Point, shape
 from src.analysis import city_scenario_model as model, walking_network as walking
 from src.etl.adapters import scenario_sources
 from src.etl.heritage_validation import strict_json
+from src.pipeline import scenario_design
 from src.pipeline.walking_accessibility import _canonical, _node_tags, _source_inputs
 from src.presentation.results import load_run_view
 from src.storage import SnapshotStore
 
 
-METHOD = "city-scenario-pilot-v1"
+METHOD = "city-scenario-automatic-v2"
 _ZONE = ZoneInfo("Europe/Moscow")
-_PROFILE = Path(__file__).resolve().parents[2] / "configs" / "scenarios" / "gatchina.json"
+_PROFILE = Path(__file__).resolve().parents[2] / "configs" / "scenarios" / "evaluation_policy.json"
 _SOURCE_ID = "city_scenario_report"
 _OTHER_SERVICES = {
     "food": {"cafe", "restaurant", "fast_food", "food_court"},
@@ -30,80 +31,13 @@ _OTHER_SERVICES = {
 }
 
 
-def _verified(sources, *keys):
-    return all(sources.get(key, {}).get("status") == "verified_for_profile" for key in keys)
-
-
-def _profile(store, view):
-    # Match the checked city object rather than a mutable area hash or a substring of its name.
+def _policy(view):
     leaves = [item for item in view["sources"] if item["source_id"] == "osm_nominatim"]
     if len(leaves) != 1 or leaves[0]["byte_length"] > 4 * 1024 * 1024:
         raise ValueError("No unique verified city boundary source")
-    doc = strict_json(store.read_content(leaves[0]["snapshot_id"]))
-    config = strict_json(_PROFILE.read_bytes())
-    city = view["collection"]["study_area"]["name"]
-    candidates = [b for b in doc if isinstance(b, dict) and b.get("display_name") == city]
-    if (view["collection"]["study_area"].get("jurisdictions") != ["Ленинградская область"] or
-            not any(b.get("osm_type") == "relation" and b.get("osm_id") == config["osm_relation"] for b in candidates)):
-        raise ValueError("Этот город ещё не настроен для сценарного расчёта. Первый пилот — Гатчина.")
-    return config, leaves[0]
-
-
-def _bound_point(features, item, graph, nodes, *, is_wc=False, mapped=True):
-    feature = features.get(item["id"]) if mapped else None
-    tags = feature["properties"].get("tags", {}) if feature else {}
-    if is_wc:
-        # Match an OSM toilet cross-referenced to a numbered official schematic.
-        # The schematic is not an authoritative coordinate/entrance survey.
-        valid = tags.get("amenity") == "toilets"
-    else:
-        valid = tags.get("name") == item["osm_name"]
-    if feature and feature.get("geometry") and feature["geometry"].get("type") == "Point" and valid:
-        point = feature["geometry"]["coordinates"]
-        attachment = walking.attach(graph, feature, nodes)
-        binding = "official_schematic_to_osm_approximate" if is_wc else "osm_feature"
-    else:
-        point = None
-        attachment = {"status": "unknown", "node_id": None, "offset_m": None, "reason": "no_verified_binding"}
-        binding = "unlocated"
-    return {**item, "point": point, "attachment": attachment, "binding": binding}
-
-
-def _closure(view, config, sources):
-    rule = config["closed_bridge"]
-    match = next((f for f in view["network"]["features"] if f["id"] == f"way/{rule['way']}"
-                  and f["properties"]["tags"].get("name") == rule["name"]
-                  and f["properties"]["tags"].get("wikidata") == rule["wikidata"]), None)
-    if _verified(sources, "park") and match:
-        return {"id": "GAT-PARK-BRIDGE", "status": "blocked", "type": "published_operating_restriction",
-                "action": "Провести посетителей через Большой Каменный мост",
-                "rule": "Официальное сообщение о закрытии перехода; правила музея, п. 5.5 — закрытые зоны.",
-                "rules_status": "operator_rules_verified" if _verified(sources, "rules") else "operator_page_only",
-                "source": sources["park"], "geometry": match["geometry"], "way": rule["way"],
-                "scope": "Один переход; геометрия привязана по ID, имени и Wikidata из OSM."}
-    return {"id": "GAT-PARK-BRIDGE", "status": "unknown", "type": "published_operating_restriction",
-            "source": sources["park"], "action": "Провести посетителей через Большой Каменный мост",
-            "way": None, "geometry": None, "scope": "Нет актуального источника или однозначной связи с дорогой."}
-
-
-def _published_windows(config, sources, as_of):
-    for period in config["published_windows"]:
-        if (_verified(sources, "park", "wc_order") and
-                date.fromisoformat(period["start"]) <= as_of <= date.fromisoformat(period["end"])):
-            return period["toilets"], [period["start"], period["end"]]
-    return dict.fromkeys(config["toilets"]), None
-
-
-def _visiting(config, sources, as_of):
-    hours = {}
-    for key, anchor in config["anchors"].items():
-        if anchor["role"] == "museum":
-            spec = config["museums"][key]
-            regular_window = [] if as_of.weekday() in spec["regular_closed_weekdays"] else spec["window"]
-            hours[key] = (regular_window if _verified(sources, "hours") else None, spec["last_admission"])
-        elif anchor["role"].startswith("park_"):
-            hours[key] = (config["park_window"] if _verified(sources, "park") else None, None)
-    return hours
+    if "Ленинградская область" not in view["collection"]["study_area"].get("jurisdictions", []):
+        raise ValueError("Сценарный расчёт ограничен Ленинградской областью")
+    return strict_json(_PROFILE.read_bytes()), leaves[0]
 
 
 def _observed_services(graph, coords, view, travel, anchors, cutoff):
@@ -144,7 +78,8 @@ def _observed_services(graph, coords, view, travel, anchors, cutoff):
 
 def _algorithm_hash():
     modules = (Path(__file__), Path(model.__file__), Path(walking.__file__),
-               Path(scenario_sources.__file__), Path(__file__).with_name("walking_accessibility.py"))
+               Path(scenario_sources.__file__), Path(scenario_design.__file__),
+               Path(__file__).with_name("walking_accessibility.py"))
     return hashlib.sha256(b"\x00".join(p.read_bytes() for p in modules)).hexdigest()
 
 
@@ -157,33 +92,37 @@ def analyze_city(store_path, run_id, *, as_of=None, offline=False):
     view = load_run_view(store.root, run_id)
     if view["run"]["status"] not in ("partial", "succeeded"):
         raise ValueError("Scenario analysis requires a completed spatial collection")
-    config, boundary = _profile(store, view)
+    policy, boundary = _policy(view)
     area_id = view["run"]["area_id"]
     layers, raw = _source_inputs(view)
     timestamp = view["network"]["provenance"].get("osm_base_timestamp") or raw["retrieved_at"]
-    observed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-    if observed.tzinfo is None or today < observed.astimezone(_ZONE).date():
+    observed_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    if observed_at.tzinfo is None or today < observed_at.astimezone(_ZONE).date():
         raise ValueError("Reference date precedes the available OSM observations")
-    sources = scenario_sources.collect_profile_sources(store, area_id, config, today, offline=offline)
+    features = {f["id"]: f for f in view["poi"]["features"]}
+    area = view["collection"]["study_area"]
+    city = shape(area["request_geometry"])
+    city_features = {k: f for k, f in features.items() if f.get("geometry")
+                     and f["geometry"].get("type") == "Point" and city.covers(Point(f["geometry"]["coordinates"]))}
+    evidence = scenario_sources.collect_profile_sources(store, area_id, city_features, today, offline=offline)
+    sources = evidence["sources"]["pages"]
     pbf = store.root / "blobs" / (raw["content_hash"] + ".bin")
     coords, all_ways = walking.way_records(view["network"])
-    closure = _closure(view, config, sources)
-    ways = {key: value for key, value in all_ways.items() if key != closure["way"]}
+    checks_on_crossings = scenario_design.discover_crossings(view["network"], evidence, area["request_geometry"])
+    closed_ways = {check["way"] for check in checks_on_crossings if check["status"] == "blocked"}
+    ways = {key: value for key, value in all_ways.items() if key not in closed_ways}
     node_tags = _node_tags(pbf, coords) if coords else {}
     graph, quality = walking.build_graph(coords, ways, node_tags)
-    features = {f["id"]: f for f in view["poi"]["features"]}
-    places = {key: _bound_point(features, item, graph, coords) for key, item in config["anchors"].items()}
-    places.update({key: _bound_point(features, item, graph, coords, is_wc=True, mapped=_verified(sources, "wc_map"))
-                   for key, item in config["toilets"].items()})
+    design = scenario_design.create_design(view, features, graph, coords, evidence, policy, today)
+    places, base_windows, visiting = design["places"], design["base"], design["visiting"]
     travel = model.Travel(graph, places)
-    base_windows, period = _published_windows(config, sources, today)
-    visiting = _visiting(config, sources, today)
-    actions = model.candidate_actions(config, places, base_windows, today)
-    comparison = model.compare_packages(travel, config, base_windows, actions, visiting)
-    cutoff = config["service_sample"]["primary_limit_minutes"]
-    observed = _observed_services(graph, coords, view, travel, config["anchors"], cutoff)
-    cfg = store.save_snapshot("city_scenario_profile", area_id, "urn:tourism:city-scenario:gatchina:v1",
-                              _canonical(config), METHOD, "application/json", "complete")
+    actions = model.candidate_actions(design, places, base_windows, today)
+    comparison = model.compare_packages(travel, design, base_windows, actions, visiting)
+    cutoff = design["service_sample"]["primary_limit_minutes"]
+    anchors = [key for key, place in places.items() if place["role"] != "service"]
+    observed = _observed_services(graph, coords, view, travel, anchors, cutoff)
+    cfg = store.save_snapshot("city_scenario_policy", area_id, "urn:tourism:city-scenario:evaluation-policy:v2",
+                              _canonical(policy), METHOD, "application/json", "complete")
     identity = {"profile_sha256": cfg.content_hash, "profile_snapshot_id": cfg.snapshot_id,
                 "algorithm_sha256": _algorithm_hash(), "method": METHOD, "osm_sources": layers,
                 "pbf": {"snapshot_id": raw["snapshot_id"], "sha256": raw["content_hash"]},
@@ -203,49 +142,52 @@ def analyze_city(store_path, run_id, *, as_of=None, offline=False):
                         "source_id": item["id"], "precision": item["binding"]}}
         for key, item in places.items() if item["point"] is not None
     ]
-    if closure["geometry"] is not None:
-        marker_map.append({"type": "Feature", "geometry": closure["geometry"],
-                           "properties": {"id": closure["id"], "role": "closed_link",
-                                          "name": "Закрытый Большой Каменный мост"}})
+    for closure in checks_on_crossings:
+        if closure["geometry"] is not None:
+            marker_map.append({"type": "Feature", "geometry": closure["geometry"],
+                               "properties": {"id": closure["id"], "role": "closed_link",
+                                              "name": closure["name"]}})
     checks = [
         {"trip": step["id"], "name": places[step["at"]]["name"], "point": places[step["at"]]["point"],
          "measure": "Проверить фактический подход и связность на месте вместе с оператором; не добавлять короткий путь без подтверждения.",
          "phase": 0, "effect_status": "not_modelled"}
         for step in comparison["scenarios"][0]["trips"]
-        if step["reason"] == "unverified_network_connection" and step["at"] in config["anchors"]
+        if step["reason"] == "unverified_network_connection" and step["at"] in anchors
     ]
     report = {
-        "schema_version": 1, "stage": "city_scenarios", "status": (
+        "schema_version": 2, "stage": "city_scenarios", "status": (
             "research_pilot" if any(r["status"] == "conditional_experiment" for r in comparison["scenarios"])
             else "diagnostic_only"
         ),
-        "area_id": area_id, "area_name": view["collection"]["study_area"]["name"], "node_role": config["node_role"],
+        "area_id": area_id, "area_name": view["collection"]["study_area"]["name"], "node_role": design["city_role"],
         "source_run_id": run_id, "identity": identity, "sources": sources, "heritage_advisory": matching_summary,
-        "operating_restriction": closure,
-        "legal": {"status": "partial", "checked": ["published_operating_restriction"] if closure["way"] else [],
-                  "heritage_act": config["heritage"],
+        "operator_discovery": evidence["sources"]["operator"],
+        "operating_restrictions": checks_on_crossings,
+        "legal": {"status": "partial" if closed_ways else "unknown",
+                  "checked": ["published_operating_restriction"] if closed_ways else [],
                   "unknown": ["границы и актуальный режим применительно к каждой площадке", "ПЗЗ/ВРИ",
                               "иные ЗОУИТ и разрешительность проектных работ"],
-                  "note": "Пространственная маршрутизация исключает проверенный закрытый переход. "
+                  "note": "Программа учитывает только найденные и однозначно привязанные сообщения о закрытии. "
                           "Градостроительная пригодность площадок автоматически не подтверждается."},
         "graph_quality": quality,
         "osm_base_timestamp": view["network"]["provenance"].get("osm_base_timestamp"),
-        "service_sample": config["service_sample"], "published_schedule_period": period,
+        "service_sample": design["service_sample"], "published_schedule_period": design["period"],
         "published_toilet_windows": base_windows, "published_visit_windows": visiting,
+        "parsed_toilet_orders": evidence["periods"], "parsed_operator_visiting": evidence["visiting"],
         "points": places, "city_service_diagnosis": observed, "actions": actions, "priority_checks": checks,
         "map": {"type": "FeatureCollection", "features": marker_map},
         "limitations": [
-            "Условия эксперимента: режимы четырёх туалетов музея и девять заданных сочетаний точки и времени.",
-            "Привязки существующих объектов к сети приблизительны; входы, качество троп и проход через территорию требуют проверки.",
+            "Проверяются автоматически найденные точки и время из исследовательской политики; это не выборка всех поездок.",
+            "Ближайшее OSM-наблюдение к именованному ориентиру — условное сопоставление, а не проверенный вход.",
             "Расчётное время пешком по OSM при 1,25 м/с; подход до привязки и очереди не включены.",
             "Ресурс — добавленные часы работы точки в сутки, не стоимость и не фактические человеко-часы.",
             "Дни внеплановых закрытий и фактическое движение транспорта не моделируются.",
             "Нет прогноза роста турпотока, стоимостной оценки в рублях и оценки неудовлетворённого спроса.",
         ],
-        "attribution": "© OpenStreetMap contributors (ODbL); Geofabrik; СПб ГБУК «ГМЗ «Гатчина»",
+        "attribution": "© OpenStreetMap contributors (ODbL); Geofabrik; официальные источники по ссылкам в отчёте",
         **comparison,
     }
-    artifact = store.save_snapshot(_SOURCE_ID, area_id, "urn:tourism:derived:city-scenario-report:v1",
+    artifact = store.save_snapshot(_SOURCE_ID, area_id, "urn:tourism:derived:city-scenario-report:v2",
                                    _canonical(report), METHOD, "application/json", "partial")
     return {"snapshot_id": artifact.snapshot_id, **report}
 
@@ -257,7 +199,7 @@ def read_city_report(store_path, snapshot_id, run_id):
     if artifact.source_id != _SOURCE_ID or artifact.byte_length > 16 * 1024 * 1024:
         raise ValueError("Invalid city scenario report")
     report = strict_json(store.read_content(snapshot_id))
-    if (not isinstance(report, dict) or report.get("stage") != "city_scenarios" or report.get("schema_version") != 1
+    if (not isinstance(report, dict) or report.get("stage") != "city_scenarios" or report.get("schema_version") != 2
             or report.get("source_run_id") != run_id or report.get("area_id") != artifact.area_id):
         raise ValueError("Scenario report does not belong to this project")
     return {"snapshot_id": snapshot_id, **report}

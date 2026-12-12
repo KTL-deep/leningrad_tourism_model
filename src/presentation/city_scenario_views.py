@@ -19,7 +19,7 @@ _CHECK_STATUS = {"conditional_covered": "Доступно в модели", "not
                  "not_feasible_in_tested_chain": "Не проходит условия проверки"}
 _ROLES = {"arrival": "Пункт прибытия", "museum": "Музей", "park_gate": "Парковый вход",
           "park_landmark": "Ориентир в парке", "detour_landmark": "Ориентир обхода",
-          "service": "Парковый туалет", "closed_link": "Закрытый переход"}
+          "service": "Парковый туалет", "closed_link": "Закрытый переход", "mapped_landmark": "Наблюдение OSM"}
 _DIAGNOSIS = {"food": "Питание", "toilets": "Туалеты", "water": "Питьевая вода", "accommodation": "Размещение"}
 _REASONS = {
     "unverified_network_connection": "Связь между привязками не подтверждена.",
@@ -66,7 +66,7 @@ def markdown_report(report):
         lines += [f"- {action['id']}. {action['title']}. {action['legal_scope']}"]
     lines += ["", "## Источники и пределы", ""]
     for key, item in report["sources"].items():
-        lines.append(f"- [{key}]({item['url']}): {item['status']}.")
+        lines.append(f"- [{item.get('kind', key)}]({item['url']}): {item['status']}.")
     lines.extend(f"- {item}" for item in report["limitations"])
     return "\n".join(lines) + "\n"
 
@@ -152,11 +152,12 @@ def _overview(view, report):
                  f"а пересчитанный — {event['recalculated']['conditionally_covered']} при том же лимите. "
                  "Это условие эксперимента, а не наблюдавшееся закрытие.")
     with st.expander("Источники и условия"):
-        for key, item in report["sources"].items():
-            label = {"park": "Дворцовый парк", "hours": "Часы работы музеев", "rules": "Правила посещения",
-                     "contacts": "Как добраться", "wc_order": "График туалетов", "wc_map": "Схема туалетов"}.get(key, key)
-            st.markdown(f"- [{label}]({item['url']}): " +
-                        ("версия проверена" if item["status"] == "verified_for_profile" else "сведения неизвестны"))
+        operator = report["operator_discovery"]
+        if operator.get("url"):
+            st.markdown(f"Сайт найден по объектам OSM: [{operator['host']}]({operator['url']}).")
+        for item in report["sources"].values():
+            st.markdown(f"- [{item['kind']}]({item['url']}): " +
+                        ("разобрано" if item["status"] == "parsed" else "сведения неизвестны"))
         for item in report["limitations"]:
             st.write(item)
     st.download_button("Скачать отчёт для ВКР", markdown_report(report), "city-scenario-report.md", "text/markdown")
@@ -186,21 +187,26 @@ def _services(report):
 
 
 def _restrictions(report):
-    bridge = report["operating_restriction"]
-    if bridge["status"] == "blocked":
-        st.warning("Большой Каменный мост исключён из туристических маршрутов по сообщению музея.")
-        st.markdown(f"[Официальная информация]({bridge['source']['url']})")
-    else:
-        st.info("Опубликованный режим перехода или его привязка не подтверждены.")
+    restrictions = report["operating_restrictions"]
+    if not restrictions:
+        st.info("Опубликованные закрытия на поддерживаемом источнике не найдены или источник недоступен.")
+    for restriction in restrictions:
+        if restriction["status"] == "blocked":
+            st.warning(f"{restriction['name']}: исключён из туристических маршрутов по сообщению оператора.")
+        else:
+            st.info(f"{restriction['name']}: закрытие опубликовано, точная линия в OSM не установлена.")
+        st.markdown(f"[Официальная информация]({restriction['source']['url']})")
     legal = report["legal"]
     st.write(legal["note"])
-    act = legal["heritage_act"]
-    st.markdown(f"[{act['act']}]({act['act_url']}); [{act['federal_rule']}]({act['rule_url']}).")
     st.write("Требуют проверки: " + "; ".join(legal["unknown"]) + ".")
 
 
 def _trips(report):
-    scenario = st.selectbox("Сценарий", [s["id"] for s in report["scenarios"] if s.get("trips")])
+    options = [s["id"] for s in report["scenarios"] if s.get("trips")]
+    if not options:
+        st.info("Не найдены исходные данные для проверяемых цепочек.")
+        return
+    scenario = st.selectbox("Сценарий", options)
     selected = _pretty_state(report, scenario)
     st.caption("Проверены заданные цепочки и окна посещения. Время в пути оценено по сети, без очередей и расписаний транспорта.")
     st.dataframe([{"Поездка": r["name"], "Статус": _CHECK_STATUS[r["status"]],
@@ -211,6 +217,8 @@ def _trips(report):
 def _actions(report):
     for item in report.get("priority_checks", ()):
         st.info(f"До изменения инфраструктуры: {item['name']}. {item['measure']}")
+    if not report["actions"]:
+        st.info("Недостаточно проверенных данных для формирования мер.")
     for action in report["actions"]:
         with st.container(border=True):
             st.subheader(f"{action['id']} · {action['title']}")
@@ -218,6 +226,7 @@ def _actions(report):
                 st.write(f"Дополнительно {action['added_staffed_hours_per_day']:g} ч работы точки в сутки.")
             else:
                 st.info("Недостаточно исходных сведений для проверки этого варианта.")
+            st.write(action.get("diagnosis", ""))
             st.caption(f"Этап {action['phase']}. {action['legal_scope']}")
             st.write(action["owner_role"])
 
@@ -249,7 +258,7 @@ def render_city_report(page="overview"):
             valid = True
     if not valid:
         if page == "overview":
-            st.info("Заполнен сценарный профиль Гатчины. Расчёт использует открытый снимок территории и проверяет источники музея.")
+            st.info("Расчёт сам находит поддерживаемого оператора в данных территории и читает опубликованные документы.")
         else:
             st.info("Показатели появятся после расчёта для открытой версии территории.")
             st.page_link("app_pages/scenarios.py", label="Перейти к сценарию")

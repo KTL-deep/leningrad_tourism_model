@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "walking_threshold_minutes": 15,
+  "sensitivity_threshold_minutes": [10, 15, 20],
+  "observation_minutes": [720, 990, 1050],
+  "toilet_visit_minutes": 5,
+  "max_wc_landmark_distance_m": 125,
+  "min_wc_distance_margin_m": 25,
+  "max_services_for_experiment": 8,
+  "max_museums_for_trips": 2,
+  "max_station_distance_to_museums_m": 3000,
+  "max_service_extension_minutes": 120,
+  "budget_added_service_hours_per_day": [2, 6, 8, 10],
+  "museum_visit_minutes": 60,
+  "secondary_museum_visit_minutes": 45,
+  "museum_trip_start_minute": 630,
+  "museum_trip_budget_minutes": 240,
+  "park_trip_budget_minutes": 65
+}

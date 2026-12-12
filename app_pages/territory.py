@@ -2,6 +2,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from src.pipeline.city_scenarios import analyze_city
 from src.presentation.operations import collect_territory
 from src.presentation.product_ui import activate_run, catalog, require_view, show_operation_error
 
@@ -18,8 +19,9 @@ with new, st.container(border=True):
             "Первый сбор может загрузить около 625 МиБ PBF и сохранить отдельную архивную копию. "
             "Окружение первичного сбора — 5 км; это не рассчитанная доступность."
         )
-        submitted = st.form_submit_button("Собрать и открыть проект", width="stretch", key="product_collect_submit")
-    if submitted:
+        analyze = st.form_submit_button("Собрать и рассчитать сценарии", width="stretch", key="product_collect_analyze")
+        submitted = st.form_submit_button("Только собрать данные", width="stretch", key="product_collect_submit")
+    if submitted or analyze:
         with st.status("Собираем данные территории…", expanded=True) as status:
             st.write("Выполняется действующий конвейер: граница, POI, дорожные линии, проверка необязательных источников и сохранение снимков.")
             operation = collect_territory(query, Path(st.session_state.product_store), offline=offline)
@@ -31,8 +33,21 @@ with new, st.container(border=True):
             status.update(label="Проект сохранён" if operation["ok"] else "Сбор не завершён",
                           state="complete" if operation["ok"] else "error")
         if operation["ok"]:
-            st.session_state.product_notice = "Пространственные наблюдения собраны, проект открыт. Неподтверждённые входы модели остаются неизвестными."
-            st.rerun()
+            if analyze:
+                try:
+                    store = Path(st.session_state.product_store)
+                    run_id = operation["result"]["run_manifest_id"]
+                    with st.spinner("Находим публикации и рассчитываем сценарии…"):
+                        report = analyze_city(store, run_id, offline=offline)
+                    st.session_state.product_city_scenario = (str(store), run_id, report["snapshot_id"])
+                except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
+                    st.error("Территория сохранена, но сценарии не рассчитаны.")
+                    st.text(str(exc))
+                else:
+                    st.switch_page("app_pages/scenarios.py")
+            else:
+                st.session_state.product_notice = "Пространственные наблюдения собраны, проект открыт. Неподтверждённые входы модели остаются неизвестными."
+                st.rerun()
         else:
             show_operation_error(operation)
 

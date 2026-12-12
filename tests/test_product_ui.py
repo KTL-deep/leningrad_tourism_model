@@ -53,7 +53,7 @@ def test_start_is_product_workflow_not_development_report(product):
     app = AppTest.from_file(str(APP)).run(timeout=20)
     assert not app.exception
     assert app.title[0].value == "Территория"
-    assert button(app, "Собрать и открыть проект")
+    assert button(app, "Только собрать данные")
     assert button(app, "Открыть проект")
     assert not app.metric
 
@@ -97,7 +97,7 @@ def test_collection_button_calls_backend_and_activates_verified_run(product, mon
     app = AppTest.from_file(str(APP)).run(timeout=20)
     app.text_input(key="product_query").set_value("Гатчина, Россия")
     app.checkbox(key="product_offline").check()
-    button(app, "Собрать и открыть проект").click().run(timeout=20)
+    button(app, "Только собрать данные").click().run(timeout=20)
     assert not app.exception
     assert len(calls) == 1 and calls[0][0] == "Гатчина, Россия" and calls[0][2] == {"offline": True}
     assert app.session_state.product_run_id == "new-run"
@@ -109,7 +109,7 @@ def test_failed_collection_preserves_open_project(product, monkeypatch):
                         {"ok": False, "error": "cache_expired", "result": None})
     app = open_project(AppTest.from_file(str(APP)).run(timeout=20))
     app.text_input(key="product_query").set_value("Другая территория")
-    button(app, "Собрать и открыть проект").click().run(timeout=20)
+    button(app, "Только собрать данные").click().run(timeout=20)
     assert not app.exception
     assert app.session_state.product_run_id == "source-run"
     assert any("cache_expired" in element.value for element in app.text)
@@ -165,3 +165,32 @@ def test_walking_page_runs_on_selected_snapshot_and_keeps_project(product, monke
     assert not app.exception and len(calls) == 1 and calls[0][1] == "source-run"
     assert app.metric[0].value == "11" and app.dataframe
     assert app.session_state.product_run_id == "source-run"
+
+
+
+def test_one_button_uses_the_collected_project_for_automatic_scenarios(product, monkeypatch):
+    import src.pipeline.city_scenarios as city_scenarios
+
+    calls = []
+    def collect(query, store, **kw):
+        calls.append(("collect", query, kw["offline"]))
+        return {"ok": True, "result": {"run_manifest_id": "auto-run"}}
+
+    def calculate(store, run_id, **kw):
+        calls.append(("scenario", run_id, kw["offline"]))
+        return {"snapshot_id": "auto-report"}
+
+    def load_report(store, snap, run_id):
+        assert (snap, run_id) == ("auto-report", "auto-run")
+        raise ValueError("renderer intentionally not exercised by this wiring test")
+
+    monkeypatch.setattr(operations, "collect_territory", collect)
+    monkeypatch.setattr(city_scenarios, "analyze_city", calculate)
+    monkeypatch.setattr(city_scenarios, "read_city_report", load_report)
+    app = AppTest.from_file(str(APP)).run(timeout=20)
+    app.text_input(key="product_query").set_value("Гатчина")
+    app.checkbox(key="product_offline").check()
+    button(app, "Собрать и рассчитать сценарии").click().run(timeout=20)
+    assert not app.exception
+    assert calls == [("collect", "Гатчина", True), ("scenario", "auto-run", True)]
+    assert app.session_state.product_city_scenario[1:] == ("auto-run", "auto-report")

@@ -114,6 +114,11 @@ def trip_outcomes(travel, profiles, museum_and_park, wc_hours, *, geometry=False
     for profile in profiles:
         uses_wc = any(name == "$wc" for name, _ in profile["stops"])
         choices = sorted(wc_hours) if uses_wc else [None]
+        if not choices:
+            output.append({"id": profile["id"], "name": profile["name"], "toilet": None,
+                           "budget_minute": profile["budget_minute"], "status": "unknown",
+                           "reason": "unverified_opening_hours"})
+            continue
         results = [
             (toilet, _simulate(travel, [(toilet if name == "$wc" else name, duration)
                                       for name, duration in profile["stops"]],
@@ -154,7 +159,7 @@ def candidate_actions(config, points, base_windows, today):
         output.append({**template, "previous_window": prev, "eligible_for_experiment": reason is None,
                        "exclusion_reason": reason, "added_staffed_hours_per_day": added,
                        "capex_rub": None, "opex_rub": None, "legal_status": "requires_review",
-                       "owner_role": "СПб ГБУК «ГМЗ «Гатчина»; согласование режима и содержания",
+                       "owner_role": "Оператор объекта; согласование режима и содержания",
                        "legal_scope": "Эксплуатация без строительных работ; согласие оператора не получено.",
                        "requires": ["подтверждение фактического подхода и сезонной готовности помещения",
                                     "решение оператора, персонал и эксплуатационные ресурсы"],
