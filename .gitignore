@@ -95,3 +95,5 @@ powershell.cmd
 
 # Normative audit and bounded E06 implementation specification.
 !docs/legal_scope_audit_20261104.md
+
+!docs/e07_walking_accessibility.md

@@ -1,5 +1,6 @@
 """Offline views use immutable store provenance, not exported filesystem paths."""
 
+from dataclasses import replace
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -102,6 +103,7 @@ def test_listing_empty_bad_manifest_and_unsupported_run(tmp_path):
     (store.root / "runs" / "bad.json").write_text("{bad", encoding="utf-8")
     unsupported = RunManifest("other", "area", "test", "0" * 64, NOW, (), (), "partial")
     store.save_run(unsupported)
+    store.save_run(replace(run, run_id="failed-diagnosis", status="failed"))
     listing = list_runs(tmp_path)
     assert [item["run_id"] for item in listing["runs"]] == [run.run_id]
     assert len(listing["errors"]) == 1
