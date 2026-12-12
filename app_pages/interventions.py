@@ -1,7 +1,3 @@
-from src.presentation.product_ui import placeholder
+from src.presentation.city_scenario_views import render_city_report
 
-placeholder("Обоснованные предложения по развитию туристического каркаса.", [
-    "Создание, улучшение и обслуживание существующей инфраструктуры.",
-    "Основания меры, правовые ограничения, зависимости и альтернативы.",
-    "Раздельные разовые и эксплуатационные расходы, вариант без вмешательства.",
-], "Сформировать мероприятия")
+render_city_report("actions")

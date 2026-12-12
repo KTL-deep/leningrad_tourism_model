@@ -40,7 +40,7 @@ with st.sidebar:
     with st.expander("Настройки хранения"):
         st.text_input("Хранилище проекта", key="product_store", on_change=clear_project)
         st.caption("Смена хранилища закрывает текущий проект. Снимки не удаляются.")
-    st.caption("Исследовательский прототип · методика v1.2")
+    st.caption("Исследовательский прототип · пилот Гатчина")
 
 st.caption("ТУРИСТИЧЕСКИЙ КАРКАС · ПОДДЕРЖКА ТЕРРИТОРИАЛЬНЫХ РЕШЕНИЙ")
 st.title(page.title)

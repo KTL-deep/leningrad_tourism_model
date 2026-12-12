@@ -1,7 +1,3 @@
-from src.presentation.product_ui import placeholder
+from src.presentation.city_scenario_views import render_city_report
 
-placeholder("Проверка осуществимости туристических поездок.", [
-    "Бюджет времени, длительности посещения и часы работы.",
-    "Питание, размещение, пересадки и сезонность в одной цепочке.",
-    "Объяснение исключённых и условно осуществимых вариантов.",
-], "Сформировать поездки")
+render_city_report("trips")

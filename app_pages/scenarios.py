@@ -1,7 +1,3 @@
-from src.presentation.product_ui import placeholder
+from src.presentation.city_scenario_views import render_city_report
 
-placeholder("Сравнение сочетаний мероприятий на единой базе данных.", [
-    "Пакеты мер с бюджетом, этапностью и взаимозависимостями.",
-    "Сравнение на одном горизонте затрат и при одинаковых предпосылках.",
-    "Версии сценариев и пересмотр при изменении входных данных.",
-], "Сравнить сценарии")
+render_city_report()

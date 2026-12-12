@@ -1,7 +1,3 @@
-from src.presentation.product_ui import placeholder
+from src.presentation.city_scenario_views import render_city_report
 
-placeholder("Обеспеченность туристических объектов необходимыми услугами.", [
-    "Совместная доступность питания, размещения и транспорта.",
-    "Различение подтверждённой услуги, разрыва и неизвестности.",
-    "Количественный дефицит только при проверенных спросе D и мощности K.",
-], "Рассчитать обеспеченность")
+render_city_report("services")
