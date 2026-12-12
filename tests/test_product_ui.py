@@ -70,7 +70,7 @@ def test_open_and_switch_to_implemented_framework(product):
     assert any("Показано 0" in element.value for element in app.caption)
 
 
-@pytest.mark.parametrize("page", ["restrictions", "accessibility", "services", "trips", "interventions", "scenarios"])
+@pytest.mark.parametrize("page", ["restrictions", "services", "trips", "interventions", "scenarios"])
 def test_future_sections_are_explicit_disabled_placeholders(product, page):
     app = AppTest.from_file(str(APP)).run(timeout=20)
     app.switch_page(f"app_pages/{page}.py").run(timeout=20)
@@ -139,3 +139,30 @@ def test_changed_store_clears_active_project(product):
     app.text_input(key="product_store").set_value("different-store").run(timeout=20)
     assert not app.exception
     assert app.session_state.product_run_id is None
+
+
+def test_walking_page_runs_on_selected_snapshot_and_keeps_project(product, monkeypatch):
+    from src.pipeline import walking_accessibility
+
+    report = {"snapshot_id": "walking-result", "quality": {"graph_nodes": 11,
+              "graph_directed_edges": 15, "weak_components": 2}, "profile": {"speed_m_s": 1.25},
+              "routes": [{"status": "conditional_estimate", "length_m": 112, "time_s": 89.6,
+                          "coordinates": [[30, 59], [30.001, 59]],
+                          "endpoints": [{"name": "Вокзал"}, {"name": "Музей"}]}],
+              "osm_base_timestamp": "2026-12-11T00:00:00+00:00",
+              "sources": {}, "graph_sha256": "hash", "attribution": "OSM"}
+    calls = []
+
+    def analyze(store, run_id):
+        calls.append((store, run_id))
+        return report
+
+    monkeypatch.setattr(walking_accessibility, "analyze_walking", analyze)
+    monkeypatch.setattr(walking_accessibility, "read_walking_report", lambda *args: report)
+    app = open_project(AppTest.from_file(str(APP)).run(timeout=20))
+    app.switch_page("app_pages/accessibility.py").run(timeout=20)
+    assert not app.exception and not calls and not app.metric
+    button(app, "Рассчитать пешие маршруты").click().run(timeout=20)
+    assert not app.exception and len(calls) == 1 and calls[0][1] == "source-run"
+    assert app.metric[0].value == "11" and app.dataframe
+    assert app.session_state.product_run_id == "source-run"

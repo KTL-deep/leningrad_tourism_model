@@ -218,3 +218,29 @@ def test_small_real_pbf(tmp_path):
     road = json.loads(paths["network"].read_text().splitlines()[0])
     assert road["properties"]["node_ids"] == [1, 2]
     assert road["properties"]["extends_request"] is True
+
+
+def test_new_download_paths_and_offline_replay(tmp_path):
+    base = "https://download.geofabrik.de/russia/northwestern-fed-district/"
+    poly = base + "northwestern-fed-district.poly"
+    nested = base + "northwestern-fed-district-latest.osm.pbf"
+    dated = base + "northwestern-fed-district-261211.osm.pbf"
+    responses = [Response(b"", status=301, headers={"Location": poly}), Response(POLY),
+                 Response(b"", status=301, headers={"Location": nested}),
+                 Response(b"", status=307, headers={"Location": dated}), Response(b"pbf")]
+    session = Session(responses)
+    path, record, from_cache, _, coverage = GeofabrikExtractAdapter(tmp_path, session=session).collect(area())
+    assert session.urls == [POLY_URL, poly, URL, nested, dated]
+    assert all(responses[i].closed for i in (0, 2, 3))
+    assert record["resolved_url"] == dated and coverage["resolved_url"] == poly and not from_cache
+    assert path.read_bytes() == b"pbf"
+    assert GeofabrikExtractAdapter(tmp_path, session=Session([]), offline=True).collect(area())[2]
+
+
+def test_nested_redirect_cannot_change_region_or_escape_host(tmp_path):
+    nested = "https://download.geofabrik.de/russia/northwestern-fed-district/northwestern-fed-district-latest.osm.pbf"
+    session = Session([Response(b"", status=301, headers={"Location": nested}),
+                       Response(b"", status=307, headers={"Location": "https://download.geofabrik.de/europe-261211.osm.pbf"})])
+    with pytest.raises(ExtractError, match="unsafe_redirect"):
+        GeofabrikExtractAdapter(tmp_path, session=session)._get("extract", URL, 1024)
+    assert session.urls == [URL, nested]

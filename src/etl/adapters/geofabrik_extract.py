@@ -21,6 +21,9 @@ from src.etl.adapters.overpass_inventory import collection_bbox
 
 URL = "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf"
 POLY_URL = "https://download.geofabrik.de/russia/northwestern-fed-district.poly"
+_NEW_DIR = "https://download.geofabrik.de/russia/northwestern-fed-district/"
+_NESTED_PBF = _NEW_DIR + "northwestern-fed-district-latest.osm.pbf"
+_NESTED_POLY = _NEW_DIR + "northwestern-fed-district.poly"
 USER_AGENT = "LeningradTourismFramework/0.1 (+https://github.com/KTL-deep/leningrad_tourism_model)"
 MAX_PBF = 768 * 1024 * 1024
 MAX_POLY = 4 * 1024 * 1024
@@ -140,17 +143,20 @@ class GeofabrikExtractAdapter:
         pending = None
         start = time.monotonic()
         try:
-            response = self.session.get(url, headers={"User-Agent": USER_AGENT}, stream=True,
-                                        timeout=(10, 45), verify=True, allow_redirects=False)
             resolved = url
-            if response.status_code == 307 and url == URL:
-                try:
-                    resolved = response.headers.get("Location")
-                    self._validate_redirect(url, resolved)
-                finally:
-                    response.close()
+            for hop in range(3):
                 response = self.session.get(resolved, headers={"User-Agent": USER_AGENT}, stream=True,
                                             timeout=(10, 45), verify=True, allow_redirects=False)
+                if response.status_code not in (301, 307):
+                    break
+                try:
+                    target = response.headers.get("Location")
+                    if hop == 2:
+                        raise ExtractError("unsafe_redirect")
+                    self._validate_redirect(resolved, target, response.status_code)
+                finally:
+                    response.close()
+                resolved = target
             with response:
                 if response.status_code != 200:
                     raise ExtractError("http_error", {"http_status": response.status_code})
@@ -245,12 +251,29 @@ class GeofabrikExtractAdapter:
                 pass
 
     @staticmethod
-    def _validate_redirect(requested, resolved):
+    def _validate_redirect(requested, resolved, status=None):
+        """Accept only the known old and new Geofabrik download paths.
+
+        With no status, validate the final URL of an immutable cache record.
+        """
         try:
             parts = urlsplit(resolved)
-            if (requested != URL or parts.scheme != "https" or parts.netloc != "download.geofabrik.de"
-                    or parts.query or parts.fragment or not re.fullmatch(
-                        r"/russia/northwestern-fed-district-\d{6}\.osm\.pbf", parts.path)):
+            if (parts.scheme != "https" or parts.netloc != "download.geofabrik.de"
+                    or parts.query or parts.fragment):
                 raise ValueError("unsafe redirect")
+            old_date = re.fullmatch(r"/russia/northwestern-fed-district-\d{6}\.osm\.pbf", parts.path)
+            new_date = re.fullmatch(
+                r"/russia/northwestern-fed-district/northwestern-fed-district-\d{6}\.osm\.pbf", parts.path
+            )
+            if requested == POLY_URL and resolved == _NESTED_POLY and status in (None, 301):
+                return
+            if requested == URL:
+                if resolved == _NESTED_PBF and status in (None, 301):
+                    return
+                if (old_date and status in (None, 307)) or (new_date and status is None):
+                    return
+            if requested == _NESTED_PBF and new_date and status == 307:
+                return
+            raise ValueError("unsafe redirect")
         except (TypeError, ValueError) as exc:
             raise ExtractError("unsafe_redirect") from exc

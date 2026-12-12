@@ -96,6 +96,10 @@ def list_runs(store_path: Path) -> dict:
             run = _manifest(json.loads(path.read_text(encoding="utf-8")))
             if path.stem != run.run_id:
                 raise ValueError("Run ID mismatch")
+            if run.status == "failed":
+                # E03 also stores the input-readiness diagnosis as a run. A
+                # failed diagnosis is not an openable spatial project.
+                continue
             metadata = [store.get_snapshot(sid) for sid in run.snapshot_ids]
             if not any(item.source_id == "territory_collection_config" for item in metadata):
                 continue

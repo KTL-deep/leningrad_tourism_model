@@ -25,6 +25,7 @@ def clear_project():
     st.session_state.product_run_id = None
     st.session_state.product_name = ""
     st.session_state.product_notice = None
+    st.session_state.pop("product_walking_result", None)
 
 
 def activate_run(run_id):

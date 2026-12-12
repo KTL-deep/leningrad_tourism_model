@@ -71,6 +71,6 @@ if st.session_state.product_run_id:
     cols[0].metric("Наблюдения POI", len(view["poi"]["features"]))
     cols[1].metric("Дорожные линии", len(view["network"]["features"]))
     cols[2].metric("Официальные каталоги", "подключены частично" if view["enrichment"] else "не подключены")
-    st.caption("Число записей источника не равно числу уникальных заведений. Дороги ещё не являются маршрутизируемой сетью.")
+    st.caption("Число записей источника не равно числу уникальных заведений. Пешие пути из дорожных наблюдений рассчитываются в разделе «Доступность».")
     st.page_link("app_pages/framework.py", label="Открыть каркас территории", icon=":material/map:")
     st.page_link("app_pages/sources.py", label="Проверить источники / подключить официальные каталоги", icon=":material/database:")
