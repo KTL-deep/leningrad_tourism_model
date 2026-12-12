@@ -71,12 +71,11 @@ def test_open_and_switch_to_implemented_framework(product):
 
 
 @pytest.mark.parametrize("page", ["restrictions", "services", "trips", "interventions", "scenarios"])
-def test_future_sections_are_explicit_disabled_placeholders(product, page):
+def test_scenario_pages_require_project_without_fabricating_results(product, page):
     app = AppTest.from_file(str(APP)).run(timeout=20)
     app.switch_page(f"app_pages/{page}.py").run(timeout=20)
     assert not app.exception
-    assert app.warning[0].value == "В разработке"
-    assert app.button and all(item.disabled for item in app.button)
+    assert "Сначала выберите территорию" in app.info[0].value
     assert not app.metric and not app.dataframe
 
 

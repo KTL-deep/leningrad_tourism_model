@@ -1,7 +1,3 @@
-from src.presentation.product_ui import placeholder
+from src.presentation.city_scenario_views import render_city_report
 
-placeholder("Территориальные и правовые условия для предлагаемых мероприятий.", [
-    "Проверенные геометрии ОКН, ООПТ и других действующих режимов.",
-    "Документ, пункт, период действия и юрисдикция каждого ограничения.",
-    "Отдельные результаты: запрещено, условно допустимо и неизвестно; балл не отменяет запрет.",
-], "Проверить ограничения")
+render_city_report("restrictions")
