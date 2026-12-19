@@ -100,3 +100,14 @@ powershell.cmd
 !docs/e07_walking_accessibility.md
 !docs/gatchina_scenario_pilot.md
 /data/gatchina-sources/
+
+# Autonomous pilot methodology (source-supported, no raw data)
+!docs/vyborg_autonomous_method.md
+/osm_cache/
+/runs/
+/autonomous/cache/
+/autonomous/outputs/
+/autonomous/results/
+!autonomous/requirements-autonomous.txt
+!docs/vyborg_autonomous_result.md
+/autonomous/generated/

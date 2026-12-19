@@ -1,0 +1,8 @@
+# Spatial runtime and local user interface; no AI SDK, API key, or document parser.
+requests==2.34.2
+shapely==2.2.0
+pyproj==3.8.0
+networkx==3.7
+osmium==4.4.0
+streamlit==1.68.0
+pydeck==0.9.4
