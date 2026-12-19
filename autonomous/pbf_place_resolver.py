@@ -43,7 +43,7 @@ class ResolvedPlace:
                 "geometry": mapping(self.geometry),
                 "properties": {"name": self.name, "relation_id": self.relation_id,
                                "place": self.place, "boundary": self.boundary,
-                               "geometry_kind": "osm_administrative_boundary" if self.boundary else "osm_settlement_outline",
+                               "geometry_kind": "osm_administrative_boundary" if self.boundary == "administrative" else "osm_settlement_outline",
                                "place_node_id": self.place_node_id,
                                "place_node_classification": self.place_node_classification,
                                "relation_place_classification": self.tags.get("place"),
@@ -148,8 +148,10 @@ def _scan(path, city_key, region_key):
     for obj in osmium.FileProcessor(source, types.RELATION).with_filter(candidate_filter):
         tags = dict(obj.tags)
         is_administrative = tags.get("boundary") == "administrative"
-        is_settlement_outline = (not tags.get("boundary") and tags.get("place") in {"city", "town"}
-                                 and tags.get("type") == "multipolygon")
+        has_settlement_place = tags.get("place") in {"city", "town"}
+        is_settlement_outline = has_settlement_place and (
+            (not tags.get("boundary") and tags.get("type") == "multipolygon")
+            or (tags.get("boundary") == "place" and tags.get("type") == "boundary"))
         is_region = is_administrative and _matches(tags, region_key)
         is_city = (is_administrative or is_settlement_outline) and _matches(tags, city_key)
         if not (is_region or is_city):
@@ -225,6 +227,10 @@ def _select(region, cities, ways, coords, place_nodes):
             continue
         node_id = next(iter(linked), None)
         node_place = place_nodes[node_id][1] if node_id is not None else None
+        if r.tags.get("boundary") == "place" and node_id is None:
+            unresolved = True
+            results.append(_describe(r, "place_boundary_requires_exact_contained_linked_node"))
+            continue
         classification_status = "relation_only"
         if place not in {"city", "town"}:
             if node_id is None:

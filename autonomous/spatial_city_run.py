@@ -271,6 +271,14 @@ def _attach_fallback(walking, graph, coords):
     return attach
 
 
+def _coverage_status(time_s, *, comparable):
+    if time_s is None:
+        return "no_path" if comparable else "unknown"
+    if not finite_number(time_s) or time_s < 0:
+        return "unknown"
+    return "within" if time_s <= MINUTES * 60 else "beyond"
+
+
 def _fallback(area, features, graph, coords, walking, attach):
     from shapely.geometry import Point, shape
     import networkx as nx
@@ -327,8 +335,7 @@ def _fallback(area, features, graph, coords, walking, attach):
         for kind, table in (("arrival", access), ("food", meals)):
             t = table.get(f["node_id"]) if table is not None and f["node_id"] is not None else None
             f[kind + "_minutes"] = round(t / 60, 3) if t is not None else None
-            f[kind + "_status"] = ("within" if t <= 900 else "beyond") if t is not None else (
-                "no_path" if table is not None and f["node_id"] is not None else "unknown")
+            f[kind + "_status"] = _coverage_status(t, comparable=table is not None and f["node_id"] is not None)
     diag = [
         _block("resources", "Ресурсы и распределение ориентиров",
                _metric("attractions", "Ориентиры OSM", len(landmarks), "шт.", "osm_observation"),
@@ -630,11 +637,16 @@ def _assessment_markers(features):
             continue
         def state(selector):
             status = props.get(selector + "_status")
+            if status in ("within", "beyond", "no_path", "unknown"):
+                return status
+            # Legacy renderers may supply only rounded minutes. An exact
+            # threshold display cannot distinguish the two raw-time sides.
             model_minutes = props.get(selector + "_minutes")
             if finite_number(model_minutes) and model_minutes >= 0:
-                return "within" if model_minutes <= MINUTES else "beyond"
-            if status == "no_path":
-                return "no_path"
+                if model_minutes < MINUTES:
+                    return "within"
+                if model_minutes > MINUTES:
+                    return "beyond"
             return "unknown"
         access, food = state("arrival"), state("food")
         # A known modeled gap is preserved even if another indicator is unknown.

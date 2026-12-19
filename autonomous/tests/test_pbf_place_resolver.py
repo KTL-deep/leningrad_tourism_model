@@ -37,11 +37,17 @@ class PBFPlaceTests(unittest.TestCase):
             if variant == "open":
                 members.pop(1)
             kind = {"type": "multipolygon", "place": "town"} if variant in {"settlement", "place_conflict"} else base
+            if variant.startswith("place_boundary"):
+                kind = {"type": "boundary", "place": "town", "boundary": "place"}
+                if variant == "place_boundary_no_label":
+                    members.pop()
+                else:
+                    members[-1] = ("n", 21, "label")
             w.add_relation(o.osm.mutable.Relation(id=2, tags=kind | {"name:ru": "Выборг"},
                                                 members=members))
             w.add_relation(o.osm.mutable.Relation(id=3, tags=base | {"name": "Выборг", "place": "town"},
                                                 members=[("w", 5, "outer")]))
-            if variant in {"ambiguous", "straddles", "unknown"}:
+            if variant in {"ambiguous", "straddles", "unknown", "place_boundary_ambiguous"}:
                 other_tags = {"name": "Выборг"}
                 if variant != "unknown":
                     other_tags["place"] = "town"
@@ -92,6 +98,23 @@ class PBFPlaceTests(unittest.TestCase):
         dest = p.with_name(p.name + "." + "a" * 64)
         p.rename(dest)
         self.assertEqual(resolve_place(dest, "Выборг").relation_id, 2)
+
+    def test_place_boundary_encoding_is_not_legal_boundary(self):
+        p = resolve_place(self.fixture(variant="place_boundary"), "Выборг")
+        tags = p.feature()["properties"]
+        self.assertEqual(p.relation_id, 2)
+        self.assertEqual(tags["geometry_kind"], "osm_settlement_outline")
+        self.assertEqual(tags["boundary"], "place")
+        self.assertEqual(tags["place_node_id"], 21)
+
+    def test_place_boundary_requires_unique_matching_contained_label(self):
+        with self.assertRaises(PlaceResolutionError) as missing:
+            resolve_place(self.fixture(variant="place_boundary_no_label"), "Выборг")
+        self.assertTrue(any(x["status"] == "place_boundary_requires_exact_contained_linked_node"
+                            for x in missing.exception.candidates))
+        with self.assertRaises(PlaceResolutionError) as ambiguous:
+            resolve_place(self.fixture(variant="place_boundary_ambiguous"), "Выборг")
+        self.assertEqual(sum(r["status"] == "eligible" for r in ambiguous.exception.candidates), 2)
 
     def test_partial_download_refused(self):
         path = self.fixture(variant="valid").with_suffix(".pbf.partial")

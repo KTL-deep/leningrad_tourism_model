@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Обзор сценариев развития города</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5ef;color:#192725;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1120px,100%);margin:auto;padding:clamp(16px,4vw,48px)}
+h1{font-size:clamp(1.7rem,5vw,3rem);margin:.3em 0;letter-spacing:-.04em}h2{margin-top:0}
+small,.muted{color:#485e54}section,article{background:white;border:1px solid #d5ded6;border-radius:16px;padding:1rem;margin:1rem 0;min-width:0;overflow-wrap:anywhere}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:1rem}.cards article{margin:0}
+label{display:inline-grid;gap:.3rem;margin:0 .6rem .5rem 0}button,select{font:inherit;padding:.45rem .65rem;background:white;color:#192725;border:1px solid #8da49a;border-radius:8px;max-width:100%}button{cursor:pointer}
+svg{display:block;width:100%;height:clamp(260px,48vw,515px);background:#edf1eb;border-radius:10px;touch-action:none;cursor:grab}
+dt{font-weight:600}dd{margin:0 0 .45rem}.key{display:inline-block;width:2em;border-top:4px solid #7d8c84;margin:0 .4em;vertical-align:middle}.key.proposal{border-color:#12684f}.key.alt{border-color:#3c57a5;border-top-style:dashed}.key.effect{border-color:#984000;border-top-style:dashed}
+
+.map-legend{display:flex;flex-wrap:wrap;column-gap:1.05rem;row-gap:.3rem;list-style:none;padding:0;margin:.35rem 0 .65rem;font-size:.875rem}
+#route-legend[hidden]{display:none}
+.map-legend li{display:inline-flex;align-items:center;gap:.45rem}
+.map-legend .key{margin:0;width:1.55rem}
+.dot-key{display:inline-block;width:.7rem;height:.7rem;flex:none;border-radius:50%;background:var(--marker-color)}
+.poi-good{--marker-color:#227547}
+.poi-gap{--marker-color:#ae540a}
+.poi-unknown{--marker-color:#6b7280}
+.poi-support{--marker-color:#fbfcfa}
+.dot-key.poi-support{border:1.5px solid #53675c}
+circle.poi-marker{fill:var(--marker-color);stroke:#f8faf6;stroke-width:1}
+circle.poi-support{stroke:#53675c}
+.legend-help{font-size:.875rem;margin:.75rem 0 .2rem}
+a{color:#125d4b}
+
+.map-controls { display:flex; flex-wrap:wrap; gap:.35rem; margin:.4rem 0 }
+.map-controls button { min-width:44px; min-height:44px }
+.street-label {paint-order:stroke;stroke:#f6f7f2;stroke-linejoin:round;fill:#3e5046;pointer-events:none}
+.evidence-block{padding:.75rem .9rem;margin:.75rem 0;background:#f4f7f3;border-radius:10px}
+.evidence-block h4{margin:.1rem 0 .4rem}.evidence-block dl,.evidence-block ul{margin:.3rem 0}.evidence-block dd{margin-bottom:.55rem}.table-scroll{overflow-x:auto}.table-scroll table{border-collapse:collapse;width:100%;margin:.5rem 0}.table-scroll th,.table-scroll td{padding:.45rem .65rem;text-align:start;border-bottom:1px solid #d5ded6}.table-scroll td{white-space:nowrap;font-variant-numeric:tabular-nums}
+.city-nav{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin:0 0 1.2rem}.city-nav a,.city-nav span{padding:.35rem .65rem;border:1px solid #d5ded6;border-radius:10px;background:#fff}.city-nav a,.city-nav span{max-inline-size:100%;overflow-wrap:anywhere}.city-nav span{font-weight:660;background:#dae8db}
+</style><main><!-- CITY_NAV --><small>ПРОСМОТР СОХРАНЁННОГО РАСЧЁТА</small><h1 id="title"></h1>
+<p class="muted">Это обзор сохранённого отчёта, а не приложение для ввода данных или пересчёта. Показан сохранённый результат V3. Запускаемая версия и методика доступны в разделе источников. Улицы из того же снимка OSM; водный слой не выгружен. Разница рассчитана на графе и не является измерением эффекта политики или строительства.</p>
+<section><h2>Диагностика</h2><div class="cards" id="diagnostics"></div></section>
+<section><h2>Сценарии и карта</h2>
+<label>Сценарий<select id="scenario"></select></label>
+<label>Слой<select id="mode"><option value="baseline">Исходное состояние</option><option value="scenario">Сценарий</option><option value="effect">Сравнение маршрутов</option></select></label>
+<div class="map-controls"><button id="zi" aria-label="Приблизить">＋</button> <button id="zo" aria-label="Отдалить">−</button> <button id="reset">Сбросить вид</button> <button id="focus-measure">К мере</button></div>
+<ul class="map-legend muted" aria-label="Обозначения точек">
+<li><i class="dot-key poi-good" aria-hidden="true"></i>Оба пути в пределах порога модели</li>
+<li><i class="dot-key poi-gap" aria-hidden="true"></i>Хотя бы один путь вне порога или не найден</li>
+<li><i class="dot-key poi-unknown" aria-hidden="true"></i>Не удалось оценить</li>
+<li><i class="dot-key poi-support" aria-hidden="true"></i>Остановки, питание и сервисы</li>
+</ul>
+<p class="muted legend-help">Оцениваем два пеших пути: от ближайшего узла прибытия до достопримечательности и от неё до ближайшего места питания.</p>
+<ul class="map-legend muted" id="route-legend" aria-label="Обозначения маршрутов">
+<li><i class="key proposal" aria-hidden="true"></i>Основная трасса</li>
+<li><i class="key alt" aria-hidden="true"></i>Альтернативная трасса</li>
+<li><i class="key effect" aria-hidden="true"></i>Затронутый участок</li>
+</ul>
+<svg id="map" role="img" aria-label="Геометрия отчёта" viewBox="0 0 1000 550" tabindex="0"></svg>
+<small id="osm-credit" hidden>Подложка: <a href="https://www.openstreetmap.org/copyright" rel="noreferrer noopener">© OpenStreetMap contributors</a>. Исторический срез, не онлайн-карта.</small><p id="mapinfo" class="muted" aria-live="polite"></p><p id="no-proposals" class="muted" hidden>По правилам этого расчёта не выбран подходящий вариант. Это не означает, что потенциала развития нет.</p><div id="result"></div></section>
+<section id="methodology-section" hidden><h2>Как посчитано</h2><div id="methodology"></div></section><section id="routes-section" hidden><h2>Проверка маршрутов</h2><div id="route-cards"></div></section><section><h2>Источники и дата данных</h2><div id="sources"></div></section><section><h2>Ограничения</h2><div id="limits"></div></section>
+</main><script id="report" type="application/json">{}</script>
+<script>
+'use strict';
+const r=JSON.parse(document.getElementById('report').textContent), c=r.city_development||{};
+const el=id=>document.getElementById(id);
+const values=x=>x==null?[]:Array.isArray(x)?x:typeof x==='object'?Object.entries(x).map(([label,value])=>value&&typeof value==='object'&&!Array.isArray(value)?{label,...value}:{label,value}):[x];
+const text=(x)=>x==null||x===''?'Нет данных':typeof x==='object'?JSON.stringify(x):String(x);
+const label=x=>x?.title||x?.label||x?.name||x?.id;
+function add(parent,tag,value){const n=document.createElement(tag);if(value!==undefined)n.textContent=text(value);parent.append(n);return n}
+function entries(parent,v){const items=values(v);if(!items.length){add(parent,'p','Нет данных');return}
+const list=add(parent,'ul');for(const item of items){const li=add(list,'li');
+if(item&&typeof item==='object'){const title=label(item), detail=item.summary??item.description??item.value;
+const date=item.as_of??item.date??item.checked_at;const raw=item.url??item.href;
+if(title!=null)add(li,'b',title);if(detail!=null)li.append(document.createTextNode((title?' · ':'')+text(detail)));
+if(date!=null)li.append(document.createTextNode(' · '+text(date)));
+if(typeof raw==='string'){try{const u=new URL(raw);if(['http:','https:'].includes(u.protocol)){const a=add(li,'a',title?'Источник':raw);a.href=u.href;a.rel='noreferrer noopener';}}catch{}}
+if(!li.textContent)add(li,'span',item);
+}else add(li,'span',item);}}
+// Evidence fields have variable shapes; render labelled text, never raw JSON.
+const evidenceLabels={
+ basis:'Основание',evidence:'Доказательства',method:'Метод расчёта',methodology:'Методика',
+ fact:'Что подтверждено',facts:'Что подтверждено',fact_status:'Статус факта',
+ factual_status:'Статус факта',verified:'Подтверждённость',observed:'Наблюдение',
+ model:'Результат модели',modeled:'Результат модели',model_status:'Статус модели',
+ status:'Статус по отчёту',summary:'Кратко',description:'Описание',proposed:'Что предлагаем',
+ rationale:'Почему',measured:'Что измерено',formula:'Формула',value:'Значение',unit:'Единица',
+ source:'Источник',sources:'Источники',limitations:'Ограничения',reason:'Причина',note:'Примечание',
+ assumptions:'Допущения',as_of:'Дата данных',url:'Ссылка',href:'Ссылка',distance_m:'Длина, м',
+ time_min:'Время, мин',baseline:'Исходное состояние',scenario:'Результат сценария',
+ delta:'Разница',edge_ids:'Участки сети',way_ids:'Линии OSM',from:'Откуда',to:'Куда',
+ confirmed:'Подтверждено',citation:'Источник',title:'Название',route:'Маршрут'
+};
+const ignoredEvidenceKeys=new Set(['type','geometry','coordinates','map','geojson','features']);
+const nonempty=v=>v!=null&&(typeof v!=='object'||Object.keys(v).length>0);
+function evidenceTree(p,v,depth=0){
+ if(v==null){add(p,'span','Нет данных');return}
+ if(depth>9){add(p,'span','Дополнительные детали не показаны');return}
+ if(Array.isArray(v)){
+   if(!v.length){add(p,'span','Нет данных');return}
+   const list=add(p,'ul');for(const item of v)evidenceTree(add(list,'li'),item,depth+1);
+ }else if(typeof v==='object'){
+   const fields=Object.entries(v).filter(([k])=>!ignoredEvidenceKeys.has(k));
+   if(!fields.length){add(p,'span','Текстовых данных нет');return}
+   const d=add(p,'dl');for(const [k,value] of fields){
+     add(d,'dt',evidenceLabels[k]??k.replace(/_/g,' '));
+     evidenceTree(add(d,'dd'),value,depth+1);
+   }
+ }else if(typeof v==='string'){
+   try{
+     const u=new URL(v);
+     if(['http:','https:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password){
+       const a=add(p,'a',u.hostname+' · открыть источник');a.href=u.href;a.rel='noreferrer noopener';return;
+     }
+   }catch{}
+   add(p,'span',v);
+ }else add(p,'span',typeof v==='boolean'?(v?'Да':'Нет'):v);
+}
+function evidenceSection(parent,title,v){
+ if(!nonempty(v))return;
+ const section=add(parent,'div');section.className='evidence-block';if(title)add(section,'h4',title);evidenceTree(section,v);
+}
+const readableStatuses={
+ osm_observation:'по данным OSM',network_calculated:'по модели сети',
+ unknown:'нет данных',baseline:'исходное состояние',proposal:'вариант по модели',
+ structural_hypothesis:'гипотеза по структуре сети',partial:'частичный анализ',
+ reported_open:'Об открытии сообщил оператор',
+ verified_binding:'Привязка подтверждена',not_calculated:'Не рассчитано',
+ requires_review:'Требуется проверка на месте',unbound_to_edges:'Не привязано к участкам сети',
+ calculated:'Рассчитано',mapped_only:'Отмечено в OSM, не проверено на месте'
+};
+const describeStatus=v=>Object.hasOwn(readableStatuses,v)?readableStatuses[v]:v;
+function routeComparison(p,s){
+ const rc=s.route_comparison;
+ if(!rc||!Array.isArray(rc.metrics)||!rc.metrics.length)return;
+ const b=add(p,'div');b.className='evidence-block';add(b,'h4','Сравнение двух пеших трасс');
+ const wrap=add(b,'div');wrap.className='table-scroll';
+ const tab=add(wrap,'table'), hr=add(add(tab,'thead'),'tr');
+ const isGate=s.id==='S1'&&s.evidence?.opening_status!=null;
+ for(const t of ['Показатель','До · основная трасса','После · вариант','Изменение'])add(hr,'th',t).scope='col';
+ const body=add(tab,'tbody'),fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:3});
+ const v=(value,unit,signed=false)=>Number.isFinite(value)?(signed&&value>0?'+':'')+fmt.format(value)+(unit?' '+unit:''):text(value);
+ for(const m of rc.metrics){const row=add(body,'tr');add(row,'th',m.label??'Показатель').scope='row';add(row,'td',v(m.baseline,m.unit));add(row,'td',v(m.value,m.unit));add(row,'td',v(m.delta,m.unit,true));}
+ if(rc.scope)add(b,'p',rc.scope);
+ if(Number.isFinite(rc.speed_m_s))add(b,'p','Единая скорость модели: '+v(rc.speed_m_s,'м/с')+'. Время = длина / скорость.');
+ const button=add(b,'button','Показать обе трассы на карте');button.type='button';
+ button.onclick=()=>{el('focus-measure').click();svg.scrollIntoView({block:'nearest'});};
+}
+function scenarioEvidence(p,s){
+ const v={};
+ for(const k of ['fact_status','factual_status','model_status']){if(nonempty(s[k]))v[k]=describeStatus(s[k]);}
+ if(typeof s.basis==='string')v.basis=s.basis;
+ if(nonempty(s.method))v.method=s.method;
+ const e=s.evidence;
+ if(e&&typeof e==='object'&&!Array.isArray(e)&&s.route_comparison){
+   if(e.opening_status!=null)v['Сообщение об открытии']=describeStatus(e.opening_status);
+   if(e.current_status!=null)v['Доступ сейчас']=describeStatus(e.current_status);
+   if(e.step_free_status!=null)v['Безбарьерный проход']=describeStatus(e.step_free_status);
+   const src=e.evidence??e.source??e.sources;
+   if(nonempty(src))v.sources=src;
+   if(typeof src?.url==='string'){
+     const row=add(p,'p');add(row,'b','Официальное сообщение: ');evidenceTree(row,src.url);
+   }
+ }else if(nonempty(e))v.evidence=e;
+ if(nonempty(s.limitations))v.limitations=s.limitations;
+ if(nonempty(v)){const detail=add(p,'details');add(detail,'summary','Основания, статус факта и модели');evidenceTree(detail,v);}
+}
+function metrics(p,v){if(!values(v).length)return;const d=add(p,'dl');for(const m of values(v)){if(m==null||typeof m!=='object'){add(d,'dd',m??'Нет данных');continue}
+add(d,'dt',label(m)??'Показатель');const value=m.value??m.result??m.current??m.baseline;
+const status=m.status??m.coverage;const unit=m.unit;
+const suffix=(unit!=null&&value!=null?' '+text(unit):'')+(status!=null?' · '+text(describeStatus(status)):'');
+add(d,'dd',text(value)+suffix);if(m.reason)add(d,'dd',m.reason);
+if(m.scenario!=null||m.after!=null)add(d,'dd','Сценарий: '+text(m.scenario??m.after));
+if(m.delta!=null||m.change!=null)add(d,'dd','Изменение: '+text(m.delta??m.change));}}
+el('title').textContent=label(c)??(typeof r.city==='string'?r.city:label(r.city))??'Обзор сценариев развития города';
+const ds=values(c.diagnostics);if(!ds.length)add(el('diagnostics'),'p','Нет данных');
+for(const d of ds){const a=add(el('diagnostics'),'article');add(a,'h3',label(d)??'Диагностика');if(d?.summary!=null)add(a,'p',d.summary);metrics(a,d?.metrics);if(d?.sources!=null)entries(a,d.sources);}
+if(c.hotspots?.length){
+ const section=el('routes-section');section.hidden=false;
+ section.querySelector('h2').textContent='Что видно и чего не знаем';
+ for(const item of c.hotspots){const card=add(el('route-cards'),'article');add(card,'h3',item.label??'Наблюдение');
+ if(item.value!=null)add(card,'p',item.value);
+ if(item.reason??item.evidence)add(card,'p',item.reason??item.evidence);}
+ }
+ const context=c.preview_basemap;
+el('osm-credit').hidden=!context;
+const ss=values(c.scenarios), sel=el('scenario'), mode=el('mode');
+el('no-proposals').hidden=ss.some(s=>s.id!=='S0'&&s.status==='proposal');
+if(!ss.length){add(sel,'option','Нет альтернатив');sel.disabled=true}
+ss.forEach((s,i)=>{const option=add(sel,'option',label(s)??'Сценарий '+(i+1));option.value=i;});
+if(!ss.length){mode.options[1].disabled=true;mode.options[2].disabled=true;}
+const asof=c.as_of??c.generated_at??r.as_of??r.generated_at;
+if(asof!=null)add(el('sources'),'p','Дата по отчёту: '+text(asof));
+entries(el('sources'),r.sources??c.sources);
+evidenceTree(el('limits'),c.limitations??r.limitations);
+const method=c.methodology??c.basis;
+if(nonempty(method)){el('methodology-section').hidden=false;const d=add(el('methodology'),'details');add(d,'summary','Формулы, исходные данные и выбор трасс');evidenceTree(d,method);}
+for(const [heading, item] of [['Временные ограничения движения',c.network_change],['Капитальные изменения',c.capital_measure]]){
+ if(item!=null){const v={};
+ if(item.status!=null)v.status=describeStatus(item.status);
+ if(item.reason!=null)v.reason=item.reason;
+ if(nonempty(v))evidenceSection(el('limits'),heading,v);}
+}
+for(const warning of values(c.evidence?.warnings)){
+ if(!warning||typeof warning!=='object')continue;
+ evidenceSection(el('limits'),'Официальное предупреждение',{
+   status:describeStatus(warning.status),reason:warning.reason,
+   'Привязка к сети':describeStatus(warning.binding),as_of:warning.published,source:warning.url,
+ });
+}
+if(nonempty(c.route_cards)){el('routes-section').hidden=false;
+ const cards=Array.isArray(c.route_cards)?c.route_cards:[c.route_cards];
+ for(const card of cards){
+   const a=add(el('route-cards'),'article'), title=label(card);
+   if(title)add(a,'h3',title);
+   if(card&&typeof card==='object'&&!Array.isArray(card)){
+     const {title, label, name, ...metadata}=card;evidenceTree(a,metadata);
+   }else evidenceTree(a,card);
+ }
+}
+const svg=el('map'), ns='http://www.w3.org/2000/svg';
+function feature(g,out,props={},kind='baseline'){
+ if(!g||typeof g!=='object')return;
+ if(Array.isArray(g)){g.forEach(f=>feature(f,out,props,kind));return}
+ if(g.type==='FeatureCollection'){feature(g.features,out,props,kind);return}
+ if(g.type==='Feature'){feature(g.geometry,out,g.properties??{},kind);return}
+ if(g.type==='GeometryCollection'){feature(g.geometries,out,props,kind);return}
+ if(typeof g.type==='string'&&Array.isArray(g.coordinates)){out.push({g,props,kind});return}
+ if(g.geojson)feature(g.geojson,out,props,kind);else if(g.features)feature(g.features,out,props,kind);
+}
+const pvalid=p=>Array.isArray(p)&&p.length>=2&&Number.isFinite(p[0])&&Number.isFinite(p[1])&&Math.abs(p[0])<=180&&Math.abs(p[1])<=90;
+function walk(g,f){if(pvalid(g))f(g);else if(Array.isArray(g))g.forEach(a=>walk(a,f))}
+const base=[];feature(c.baseline_map??c.baseline?.map??c.baseline?.geojson??c.baseline??c.map,base);
+function style(f){const p=f.props;const t=String(p.role??p.kind??p.layer??p.category??p.effect_type??p.type??'').toLowerCase();
+if(p.affected===true||/affect|effect|impact|newly_covered|затрон/.test(t))return 'effect';
+if(t==='alternative')return 'alternative';
+if(p.baseline===true||/baseline|existing|исход/.test(t))return 'baseline';
+return f.kind==='baseline'?'baseline':f.kind==='effect'?'effect':'proposal'}
+let home=[0,0,1000,550], view=[...home], frameReady=false, focusTarget=[], project=null, labelGroup=null, markers=[];
+const osmColors={
+ motorway:['#aa926c',2.2],trunk:['#aa926c',2.1],primary:['#a99576',2],secondary:['#b8a482',1.8],
+ tertiary:['#b8ae98',1.55],residential:['#c4c6b7',1.12],unclassified:['#c4c6b7',1.1],
+ service:['#d4d7cb',.75],minor:['#d7dbcf',.66]
+};
+function labels(){
+ if(!labelGroup||!project)return;
+ labelGroup.replaceChildren();
+ const scale=Math.min(svg.clientWidth/view[2],svg.clientHeight/view[3])||1;
+ const square=new Set();
+ const [x,y,w,h]=view, size=12/scale;
+ let count=0;
+ for(const [name,point,rank] of context.labels??[]){
+   if(rank>0&&w>630)continue;
+   const [px,py]=project(point);
+   if(px<x||px>x+w||py<y||py>y+h)continue;
+   const gridX=Math.floor((px-x)*scale/160),gridY=Math.floor((py-y)*scale/32);
+   const id=gridX+':'+gridY;
+   if(square.has(id)||count>=45)continue;
+   square.add(id);count++;
+   const t=document.createElementNS(ns,'text');
+   for(const [k,v] of Object.entries({x:px,y:py,'font-size':size,'stroke-width':3/scale,'class':'street-label','text-anchor':'middle'}))t.setAttribute(k,v);
+   t.textContent=name;labelGroup.append(t);
+ }
+}
+
+function refreshMapDetail(){
+ const scale=Math.min(svg.clientWidth/view[2],svg.clientHeight/view[3]);
+ if(scale>0){
+   const zoomLevel=Math.log2(home[2]/view[2]);
+   // Set marker radius in screen pixels, independent of SVG world coordinates.
+   const radius=Math.min(5.5,Math.max(1.75,2.4+.68*zoomLevel));
+   for(const [marker,kind] of markers){
+     const px=kind==='support'?radius*.75:kind==='assessed'?radius:radius+1;
+     marker.setAttribute('r',(px/scale).toFixed(4));
+   }
+ }
+ labels();
+}
+function setView(){svg.setAttribute('viewBox',view.join(' '));refreshMapDetail()}
+function render(){
+ const s=ss[+sel.value], current=mode.value;const f=[];feature(s?.map,f,{},'proposal');feature(s?.affected_map??s?.effect_map??s?.affected_geometry,f,{},'effect');
+ const effect=f.filter(x=>style(x)==='effect');
+ const comparison=s?.route_comparison?f.filter(x=>['corridor','alternative'].includes(x.props.role??x.props.layer)):[];
+ const shown=current==='baseline'?base:current==='scenario'?[...base,...f]:[...base,...effect,...comparison.filter(x=>!effect.includes(x))];
+ el('result').replaceChildren();if(s){const a=add(el('result'),'article');add(a,'h3',label(s)??'Сценарий');if(s.status!=null)add(a,'p','Статус по отчёту: '+text(describeStatus(s.status)));const brief=s.summary;if(brief!=null)add(a,'p',brief);routeComparison(a,s);metrics(a,s.metrics);scenarioEvidence(a,s);
+ for(const [key,title] of [['add','Добавляем в маршрут'],['retain','Сохраняем в маршруте'],['exclude','Не используем в варианте']]){
+   const rows=s.actions?.[key];if(!rows?.length)continue;
+   const d=add(a,'details');add(d,'summary',title+' · '+rows.length);
+   const ul=add(d,'ul');for(const row of rows)add(ul,'li',row.label+(row.evidence?' · '+row.evidence:''));
+ }if(s.measures!=null){add(a,'h4','Меры');entries(a,s.measures)}if(s.sources!=null){add(a,'h4','Источники сценария');entries(a,s.sources)}}else add(el('result'),'p','В отчёте нет альтернативных сценариев.');
+ el('route-legend').hidden=current==='baseline';
+ svg.replaceChildren();labelGroup=null;project=null;markers=[];let lo=Infinity,hi=-Infinity,south=Infinity,north=-Infinity;
+ function bounds(p){lo=Math.min(lo,p[0]);hi=Math.max(hi,p[0]);south=Math.min(south,p[1]);north=Math.max(north,p[1]);}
+ if(context?.bounds?.length===4){const [w,s,e,n]=context.bounds;bounds([w,s]);bounds([e,n]);}
+ for(const x of [...base,...f])walk(x.g.coordinates,bounds);
+ const exact=f.filter(x=>style(x)==='proposal');
+ focusTarget=comparison.length?comparison:exact.length?exact:f;
+ el('focus-measure').disabled=!focusTarget.length;
+ el('mapinfo').textContent=current==='effect'&&comparison.length?'Две трассы для сравнения. Это не изменение сети и не эффект новой стройки.':current==='effect'&&!effect.length?'Затронутая геометрия в отчёте не выделена; показан только исходный слой.':shown.length?('Объектов в слое: '+shown.length):'Для выбранного слоя геометрии нет.';
+ if(!Number.isFinite(lo)||(!shown.length&&!context))return;
+ const aspect=Math.max(.15,Math.cos((south+north)*Math.PI/360));
+ const scale=Math.min(930/Math.max((hi-lo)*aspect,.00001),490/Math.max(north-south,.00001));
+ const xy=p=>[(p[0]-(hi+lo)/2)*aspect*scale+500,275-(p[1]-(south+north)/2)*scale];
+ project=xy;
+ if(!frameReady){
+   frameReady=true;
+   let w0=Infinity,h0=Infinity,w1=-Infinity,h1=-Infinity;
+   for(const f of base.filter(x=>x.props.role==='boundary'))walk(f.g.coordinates,p=>{
+     const [x,y]=xy(p);w0=Math.min(w0,x);w1=Math.max(w1,x);h0=Math.min(h0,y);h1=Math.max(h1,y);
+   });
+   if(Number.isFinite(w0)){
+     const w=Math.min(1000,Math.max(150,(w1-w0)*1.24,(h1-h0)*1000/550*1.24)),h=w*.55;
+     home=[(w0+w1-w)/2,(h0+h1-h)/2,w,h];view=[...home];
+     svg.setAttribute('viewBox',view.join(' '));
+   }
+ }
+ function node(tag,attributes,props,parent=svg){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attributes))n.setAttribute(k,v);const t=label(props);if(t){const title=document.createElementNS(ns,'title');title.textContent=text(t);n.append(title)}parent.append(n);return n;}
+ const path=(line,close=false)=>{if(!Array.isArray(line))return '';const out=line.filter(pvalid).map(p=>xy(p).map(x=>x.toFixed(2)).join(' '));return out.length?'M'+out.join(' L')+(close?'Z':''):''};
+ if(context){
+   for(const kind of ['area','line']){
+     const d=(context.water??[]).filter(f=>f[0]===kind).map(f=>path(f[1],kind==='area')).join(' ');
+     if(d)node('path',{d,fill:kind==='area'?'#cae2e8':'none',stroke:'#9bbfc9','stroke-width':1,'vector-effect':'non-scaling-stroke'}, {});
+   }
+   for(const [kind,lines] of Object.entries(context.roads??{}).sort(([a],[b])=>(osmColors[a]?.[1]??.6)-(osmColors[b]?.[1]??.6))){
+     const [stroke,w]=osmColors[kind]??osmColors.minor;
+     node('path',{d:lines.map(q=>path(q)).join(' '),fill:'none',stroke,'stroke-width':w,'stroke-linecap':'round','vector-effect':'non-scaling-stroke'}, {});
+   }
+   labelGroup=document.createElementNS(ns,'g');svg.append(labelGroup);
+ }
+ const supportGroup=node('g',{},{}), assessmentGroup=node('g',{},{});
+ for(const item of shown){const {g,props}=item,k=style(item), color=k==='effect'?'#984000':k==='alternative'?'#3c57a5':k==='proposal'?'#12684f':'#7d8c84';
+ const a={stroke:color,'stroke-width':k==='baseline'?.9:3,'vector-effect':'non-scaling-stroke',fill:'none'};
+ if(k==='effect'||k==='alternative')a['stroke-dasharray']='7 5';
+ if(k==='alternative')a['data-layer']='alternative';
+ if(item.props.role==='corridor')a['data-layer']='corridor';
+ function draw(type,v){if(type==='Point'&&pvalid(v)){
+   const [cx,cy]=xy(v);
+   const assessment=['good','gap','unknown'].includes(props.assessment)?props.assessment:null;
+   const kind=k==='baseline'?(assessment?'assessed':'support'):'route';
+   const marker=node('circle',{cx,cy,r:0,class:'poi-marker '+(kind==='route'?'':'poi-'+(assessment??'support')),
+     ...(kind==='route'?{style:'--marker-color:'+color}:{}),'vector-effect':'non-scaling-stroke'},props,
+     kind==='support'?supportGroup:kind==='assessed'?assessmentGroup:svg);
+   markers.push([marker,kind]);
+ }
+ else if(type==='LineString')node('path',{...a,d:path(v)},props);
+ else if(type==='Polygon')node('path',{...a,d:v.map(q=>path(q,true)).join(' '),fill:color,'fill-opacity':k==='baseline'?.035:.16,'fill-rule':'evenodd'},props);
+ else if(type.startsWith('Multi'))v.forEach(x=>draw(type.slice(5),x));}
+ draw(g.type,g.coordinates);}
+ if(labelGroup)svg.append(labelGroup);
+ refreshMapDetail();
+}
+function screenPoint(x,y){
+ const p=svg.createSVGPoint(), m=svg.getScreenCTM();
+ if(!m)return [view[0]+view[2]/2,view[1]+view[3]/2];
+ p.x=x;p.y=y;const q=p.matrixTransform(m.inverse());return [q.x,q.y];
+}
+function zoom(f,p=[view[0]+view[2]/2,view[1]+view[3]/2]){
+ const [x,y,w,h]=view;f=Math.max(22/w,Math.min(2800/w,f));
+ view=[p[0]+(x-p[0])*f,p[1]+(y-p[1])*f,w*f,h*f];setView();
+}
+el('zi').onclick=()=>zoom(.75);el('zo').onclick=()=>zoom(1/.75);el('reset').onclick=()=>{view=[...home];setView()};
+function frameMeasure(){
+ if(!focusTarget.length||!project)return;
+ const pts=[];focusTarget.forEach(x=>walk(x.g.coordinates,p=>pts.push(project(p))));
+ if(!pts.length)return;
+ let x=Infinity,y=Infinity,mx=-Infinity,my=-Infinity;
+ for (const [px,py] of pts){x=Math.min(x,px);y=Math.min(y,py);mx=Math.max(mx,px);my=Math.max(my,py);}
+ const w=Math.min(1000,Math.max(112,(mx-x)*1.6,(my-y)*1000/550*1.6)),h=w*.55;
+ view=[(x+mx-w)/2,(y+my-h)/2,w,h];setView();
+}
+el('focus-measure').onclick=()=>{if(mode.value==='baseline'){mode.value='scenario';render();}frameMeasure();};
+svg.addEventListener('keydown',e=>{const deltas={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};if(deltas[e.key]){e.preventDefault();const [x,y]=deltas[e.key];view[0]+=x*view[2]*.08;view[1]+=y*view[3]*.08;setView()}else if(['+','=','-'].includes(e.key)){e.preventDefault();zoom(e.key==='-'?1.26:.79)}});
+svg.addEventListener('wheel',e=>{e.preventDefault();const d=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?180:1);zoom(Math.exp(Math.max(-.55,Math.min(.55,d/420))),screenPoint(e.clientX,e.clientY))},{passive:false});
+const pointers=new Map();
+svg.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button!==0)return;pointers.set(e.pointerId,[e.clientX,e.clientY]);svg.setPointerCapture(e.pointerId)});
+svg.addEventListener('pointermove',e=>{
+ if(!pointers.has(e.pointerId))return;
+ const before=[...pointers.values()];pointers.set(e.pointerId,[e.clientX,e.clientY]);const after=[...pointers.values()];
+ const center=arr=>arr.length<2?arr[0]:[(arr[0][0]+arr[1][0])/2,(arr[0][1]+arr[1][1])/2];
+ const dist=arr=>Math.hypot(arr[0][0]-arr[1][0],arr[0][1]-arr[1][1]);
+ const start=screenPoint(...center(before)),end=screenPoint(...center(after));
+ view[0]+=start[0]-end[0];view[1]+=start[1]-end[1];
+ if(before.length>=2&&dist(after)>0)zoom(dist(before)/dist(after),start);else setView();
+});
+for(const k of ['pointerup','pointercancel','lostpointercapture'])svg.addEventListener(k,e=>pointers.delete(e.pointerId));
+window.addEventListener('resize',refreshMapDetail);
+sel.onchange=()=>{mode.value='scenario';render();if(ss[+sel.value]?.route_comparison)frameMeasure()};mode.onchange=()=>{render();if(mode.value!=='baseline'&&ss[+sel.value]?.route_comparison)frameMeasure();};render();
+</script></html>

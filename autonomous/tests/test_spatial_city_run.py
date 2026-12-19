@@ -220,12 +220,28 @@ class SpatialTest(unittest.TestCase):
         def p(a,b,s=None):
             return {"type":"Feature","properties":{"role":"attraction","arrival_minutes":a,
                                                    "food_minutes":b,"arrival_status":s}}
-        records = [p(0,15),p(0,None),p(16,None),p(None,2,"no_path")]
+        records = [p(0,14.999),p(0,None),p(16,None),p(None,2,"no_path")]
         marks, stats = run._assessment_markers(records)
         self.assertEqual(stats, {"good":1,"gap":2,"unknown":1})
         self.assertEqual([x["properties"]["assessment"] for x in marks],
                          ["good","unknown","gap","gap"])
         self.assertNotIn("assessment",records[0]["properties"])
+
+    def test_point_threshold_uses_unrounded_seconds(self):
+        def marker(t, food):
+            return {"type":"Feature","properties":{"role":"attraction",
+                "arrival_minutes":round(t / 60,3),
+                "arrival_status":run._coverage_status(t, comparable=True),
+                "food_status":food}}
+        rows=[marker(900,"within"), marker(900.01,"unknown"), marker(899.99,"within"),
+              {"type":"Feature","properties":{"role":"attraction","arrival_minutes":15,"food_status":"within"}}]
+        marks, stats=run._assessment_markers(rows)
+        self.assertEqual([x["properties"]["assessment"] for x in marks],
+                         ["good","gap","good","unknown"])
+        self.assertEqual(stats, {"good":2,"gap":1,"unknown":1})
+        self.assertEqual([x["properties"]["arrival_minutes"] for x in rows],[15,15,15,15])
+        self.assertEqual(run._coverage_status(None, comparable=True),"no_path")
+        self.assertEqual(run._coverage_status(None, comparable=False),"unknown")
 
     def test_cli_archive_does_not_invoke_collection(self):
         with tempfile.TemporaryDirectory() as td:
