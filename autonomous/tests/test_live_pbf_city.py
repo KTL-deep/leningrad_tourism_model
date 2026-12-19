@@ -19,6 +19,41 @@ class FreshBoundaryTest(TestCase):
             with self.subTest(stamp=stamp), self.assertRaises((ValueError, TypeError)):
                 live.checked_freshness(stamp, 7, now)
 
+    def test_archive_uses_exact_utc_reference_and_cannot_be_live(self):
+        now=datetime(2026,12,19,14,tzinfo=timezone.utc)
+        value="2024-02-29T00:00:00Z"
+        ref=live.archive_reference(value,now)
+        info=live.archived_freshness(value,ref)
+        self.assertEqual(info["age_at_reference_seconds"],0)
+        self.assertEqual(info["reference_as_of_utc"],value)
+        self.assertFalse(info["live_freshness_checked"])
+        with self.assertRaises(ValueError):
+            live.checked_freshness(value,7,now)
+        with self.assertRaises(ValueError):
+            live.archived_freshness("2024-02-29T00:00:01Z",ref)
+        for bad in ("2024-02-30T00:00:00Z","2024-02-29",
+                    "2024-02-29T00:00:00+03:00","2026-12-19T14:00:01Z"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                live.archive_reference(bad,now)
+
+    def test_archive_cli_refuses_mixed_live_age(self):
+        with patch.object(live,"run") as run:
+            self.assertEqual(live.main(["Test","--archive-as-of","2024-02-29T00:00:00Z",
+                                       "--max-age-days","7"]),2)
+            run.assert_not_called()
+
+    def test_archive_must_pin_local_file_digest_before_access(self):
+        with (TemporaryDirectory() as td,
+              patch.object(live,"implementation_fingerprint",return_value=("c"*64,{})),
+              patch.object(live,"get_default_pbf",side_effect=AssertionError("network unexpected")),
+              patch.object(live,"pbf_header",side_effect=AssertionError("archive not verified"))):
+            p=Path(td)/"test.pbf";p.write_bytes(b"fixture")
+            base={"archive_as_of":"2024-02-29T00:00:00Z","archive_sha256":"a"*64}
+            with self.assertRaisesRegex(ValueError,"SHA-256 архива"):
+                live.run("Test",live.DEFAULT_REGION,Path(td),pbf=p,**base)
+            with self.assertRaisesRegex(ValueError,"локальный"):
+                live.run("Test",live.DEFAULT_REGION,Path(td),**base)
+
     def test_duplicate_features_refused_and_empty_poi_distinct_from_empty_network(self):
         with TemporaryDirectory() as td:
             path = Path(td)/"test.features"

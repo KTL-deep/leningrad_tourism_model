@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import os
+import re
 import sys
 import tempfile
 from importlib import import_module
@@ -98,6 +99,27 @@ def checked_freshness(osm_stamp, max_days, now=None):
             "status": "fresh", "max_age_days": max_days}
 
 
+def archive_reference(value, now=None):
+    """Parse an explicit UTC historical reference, never local time."""
+    need(isinstance(value, str) and bool(re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)", value)),
+        "Режим архива требует UTC: YYYY-MM-DDTHH:MM:SSZ")
+    ref = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    need(ref <= (now or datetime.now(timezone.utc)), "Контрольная дата архива находится в будущем")
+    return ref
+
+
+def archived_freshness(osm_stamp, reference):
+    need(isinstance(osm_stamp, str) and osm_stamp, "В PBF нет даты OSM-среза")
+    ts = datetime.fromisoformat(osm_stamp.replace("Z", "+00:00"))
+    need(ts.utcoffset() is not None, "Дата OSM-среза без часового пояса")
+    age = (reference - ts).total_seconds()
+    need(age >= 0, "OSM-срез датирован позже контрольной даты архива")
+    return {"osm_timestamp": ts.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "status": "archive_replay", "reference_as_of_utc": reference.isoformat().replace("+00:00", "Z"),
+            "age_at_reference_seconds": age, "live_freshness_checked": False}
+
+
 def study_area(place):
     from pyproj import Transformer
     from shapely.geometry import mapping
@@ -138,7 +160,7 @@ def read_features(path, role):
     return {"type": "FeatureCollection", "features": result}, {"sha256": h.hexdigest(), "size": size}
 
 
-def prepare_layers(pbf, area, cache, source_sha, source_stamp, relation_ids):
+def prepare_layers(pbf, area, cache, source_sha, source_stamp, relation_ids, *, archive_ref=None):
     from src.etl.osm_extract_parsing import extract_layers
 
     extractor_id = digest_file(Path(import_module("src.etl.osm_extract_parsing").__file__), 2**20)[0]
@@ -170,7 +192,8 @@ def prepare_layers(pbf, area, cache, source_sha, source_stamp, relation_ids):
             path = Path(temp)
             files, counts, parsed_stamp = extract_layers(
                 pbf, area, path, include_relations=True, way_bbox_prefilter=True)
-            stamp = checked_freshness(parsed_stamp, 30)["osm_timestamp"]
+            stamp = (archived_freshness(parsed_stamp, archive_ref) if archive_ref is not None
+                     else checked_freshness(parsed_stamp, 30))["osm_timestamp"]
             need(stamp == source_stamp, "Извлечение использовало неожиданный OSM-срез")
             need(digest_file(pbf)[0] == source_sha, "PBF изменился во время извлечения")
             layers = {role: read_features(files[role], role)[1] for role in ("network", "poi")}
@@ -181,11 +204,19 @@ def prepare_layers(pbf, area, cache, source_sha, source_stamp, relation_ids):
         lock.unlink(missing_ok=True)
 
 
-def run(city, region, cache, pbf=None, max_age_days=7, max_pairs=24, max_fragility_edges=16, *, progress=None):
+def run(city, region, cache, pbf=None, max_age_days=7, max_pairs=24, max_fragility_edges=16, *, progress=None, archive_as_of=None, archive_sha256=None):
     from pbf_place_resolver import resolve_place
     progress = progress or (lambda _stage: None)
     city = city.strip()
     need(city and len(city) <= 120 and "," not in city, "Введите одно точное название города")
+    archive_mode = archive_as_of is not None or archive_sha256 is not None
+    ref = None
+    if archive_mode:
+        need(pbf is not None and archive_as_of is not None and archive_sha256 is not None,
+             "Архив требует локальный --pbf, --archive-as-of и --archive-sha256")
+        need(isinstance(archive_sha256,str) and bool(re.fullmatch(r"[a-f0-9]{64}", archive_sha256)),
+             "Архив требует точный SHA-256 исходного PBF")
+        ref = archive_reference(archive_as_of)
     source_code_sha, code_modules = implementation_fingerprint()
     record = None
     if pbf is None:
@@ -196,13 +227,17 @@ def run(city, region, cache, pbf=None, max_age_days=7, max_pairs=24, max_fragili
     digest, size = digest_file(pbf)
     if record:
         need(digest == record["sha256"] and size == record["size"], "PBF не совпадает с манифестом Geofabrik")
-    freshness = checked_freshness(pbf_header(pbf), max_age_days)
+    if archive_mode:
+        need(digest == archive_sha256, "SHA-256 архива не совпадает с заданным")
+    freshness = (archived_freshness(pbf_header(pbf), ref) if archive_mode
+                 else checked_freshness(pbf_header(pbf), max_age_days))
     progress("resolve_city")
     place = resolve_place(pbf, city, region_name=region)
     area = study_area(place)
     relation_ids = {"boundary_relation": place.relation_id, "region_relation": place.region_relation_id}
     progress("extract_or_verify_cached_layers")
-    key, observed, counts = prepare_layers(pbf, area, cache, digest, freshness["osm_timestamp"], relation_ids)
+    kwargs = {"archive_ref":ref} if archive_mode else {}
+    key, observed, counts = prepare_layers(pbf, area, cache, digest, freshness["osm_timestamp"], relation_ids, **kwargs)
     raw = {"sha256": digest, "size": size, "origin": "geofabrik" if record else "local_pbf",
            "source_url": record["url"] if record else None, "received_at": record["received_at"] if record else None,
            "provider_documentation": DEFAULT_PBF_URL, "osm_timestamp": freshness["osm_timestamp"],
@@ -226,6 +261,12 @@ def run(city, region, cache, pbf=None, max_age_days=7, max_pairs=24, max_fragili
         code_sha256=source_code_sha, code_components=code_modules,
         online_geocoder=False, manual_review_runtime=False, surrounding_m=BUFFER_M,
         live_sources=["Local OSM PBF boundary resolver", "Geofabrik OSM extract" if record else "User-supplied local OSM PBF"])
+    if archive_mode:
+        report["input_kind"] = "archived_osm_pbf"
+        report["archive_replay"] = {"reference_as_of_utc":freshness["reference_as_of_utc"],
+                                    "expected_pbf_sha256":archive_sha256, "network_io":False,
+                                    "cache_identity":key,"implementation_sha256":source_code_sha}
+        report["methodology"].update(live_sources=[], archive_sources=["User-supplied local OSM PBF"])
     return report
 
 
@@ -243,17 +284,23 @@ def main(argv=None):
     ap.add_argument("--repo", type=Path, default=default_repo())
     ap.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     ap.add_argument("--pbf", type=Path, help="Reuse a local, dated regional OpenStreetMap PBF")
-    ap.add_argument("--max-age-days", type=int, default=7)
+    ap.add_argument("--max-age-days", type=int, help="Fresh/live mode only; default 7")
+    ap.add_argument("--archive-as-of", help="Archive replay reference, RFC 3339 UTC")
+    ap.add_argument("--archive-sha256", help="Required exact SHA-256 in archive mode")
     ap.add_argument("--max-pairs", type=int, default=24)
     ap.add_argument("--max-fragility-edges", type=int, default=16)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--progress", action="store_true", help="Write named stages to stderr")
     opt = ap.parse_args(argv)
     try:
+        is_archive = opt.archive_as_of is not None or opt.archive_sha256 is not None
+        need(not is_archive or opt.max_age_days is None,
+             "Режим архива не совместим с --max-age-days")
         spatial.bound_repository(opt.repo)
-        report = run(opt.city, opt.region, opt.cache, opt.pbf, opt.max_age_days,
+        report = run(opt.city, opt.region, opt.cache, opt.pbf, opt.max_age_days if opt.max_age_days is not None else 7,
                      opt.max_pairs, opt.max_fragility_edges,
-                     progress=lambda stage: print(stage, file=sys.stderr, flush=True) if opt.progress else None)
+                     progress=lambda stage: print(stage, file=sys.stderr, flush=True) if opt.progress else None,
+                     archive_as_of=opt.archive_as_of, archive_sha256=opt.archive_sha256)
         if opt.out:
             opt.out.parent.mkdir(parents=True, exist_ok=True)
         spatial._emit(report, opt.out)

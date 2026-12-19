@@ -1,6 +1,7 @@
 """Audit and compare deterministic, same-snapshot V3 city exports (stdlib only)."""
 import argparse
 from collections import Counter
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -186,9 +187,55 @@ def audit_scenarios(data, network_sha):
     return result, overlap
 
 
+def utc_stamp(value):
+    require(isinstance(value, str) and
+            re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value),
+            "Snapshot and reference must be exact UTC timestamps")
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise AuditError("Invalid calendar date or clock time") from exc
+
+
+def snapshot_protocol(raw):
+    source, t, f = raw["sources"]["pbf"], raw["as_of"], raw["freshness"]
+    header = utc_stamp(t)
+    require(t == f["osm_timestamp"] == source["osm_timestamp"], "PBF timestamps disagree")
+    if raw["input_kind"] == "direct_osm_pbf":
+        require(f["status"] == "fresh" and "archive_replay" not in raw,
+                "Input is not a coherent fresh snapshot for this recorded run")
+        require(type(f["max_age_days"]) is int and f["max_age_days"] > 0, "Invalid freshness limit")
+        return {"source_mode": "historically_recorded_fresh", "freshness_limit_days": f["max_age_days"]}
+    require(raw["input_kind"] == "archived_osm_pbf", "Unsupported PBF input mode")
+    a = raw["archive_replay"]
+    reference = utc_stamp(a["reference_as_of_utc"])
+    require(reference >= header and reference <= datetime.now(timezone.utc), "Archive reference invalid for PBF header")
+    require(f["status"] == "archive_replay" and f["live_freshness_checked"] is False
+            and "max_age_days" not in f
+            and a["reference_as_of_utc"] == f["reference_as_of_utc"]
+            and type(f["age_at_reference_seconds"]) in (int, float)
+            and f["age_at_reference_seconds"] == (reference - header).total_seconds(),
+            "Archive freshness evidence inconsistent")
+    SHA = sha(source["sha256"], "PBF")
+    require(a["network_io"] is False and source.get("origin") == "local_pbf"
+            and SHA == a["expected_pbf_sha256"]
+            and a["implementation_sha256"] == raw["methodology"]["code_sha256"]
+            and a["cache_identity"] == raw["cache_identity"]
+            and raw["source_run_id"] == sha(raw["cache_identity"], "archive cache")[:32]
+            and raw["methodology"]["live_sources"] == []
+            and raw["methodology"]["archive_sources"],
+            "Archive report is not bound to its local PBF, runtime and cache")
+    require(type(source["size"]) is int and source["size"] > 0, "Invalid archive PBF byte count")
+    return {"source_mode": "archived_osm_pbf", "reference_as_of_utc": f["reference_as_of_utc"],
+            "age_at_reference_seconds": f["age_at_reference_seconds"],
+            "archive_expected_sha256": SHA, "archive_size": source["size"],
+            "live_freshness_checked": False}
+
+
 def city_summary(raw, digest, allow_legacy_rounding=False):
     require(raw["schema_version"] == 3 and raw["stage"] == "spatial_city_assessment" and raw["status"] == "partial"
-            and raw["input_kind"] == "direct_osm_pbf", "Input is not a direct-PBF V3 partial spatial assessment")
+            and raw["input_kind"] in {"direct_osm_pbf", "archived_osm_pbf"},
+            "Input is not a V3 partial spatial assessment")
     city = raw["city"]
     require(isinstance(city, str) and bool(norm(city)), "No city name")
     d, m, source, t = (raw[k] for k in ("city_development", "methodology", "sources", "as_of"))
@@ -201,9 +248,7 @@ def city_summary(raw, digest, allow_legacy_rounding=False):
             and source["boundary"]["osm_id"] == raw["boundary"]["properties"]["relation_id"]
             and source["boundary"]["region_id"] == raw["boundary"]["properties"]["region_relation_id"],
             "City boundary is not bound to reported identity")
-    require(bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", t))
-            and t == raw["freshness"]["osm_timestamp"] == source["pbf"]["osm_timestamp"]
-            and raw["freshness"]["status"] == "fresh", "Input is not a coherent fresh snapshot for this recorded run")
+    mode = snapshot_protocol(raw)
     require(all(m[k] is False for k in ("ai_runtime", "manual_review_runtime", "online_geocoder")), "Non-autonomous method")
     sha(m["code_sha256"], "code")
     require(m["code_components"], "Missing code component fingerprints")
@@ -285,7 +330,7 @@ def city_summary(raw, digest, allow_legacy_rounding=False):
         "scenario_status":status, "scenario_counts":dict(Counter(s["kind"] for s in scenarios)),
         "scenarios":scenarios, "within_city_scenario_overlaps":overlaps,
     }, {"as_of":t, "pbf_sha256":source["pbf"]["sha256"], "methodology":m, "thresholds":th,
-        "probe_protocol":{k:coverage[k] for k in PROBE_PROTOCOL}, "freshness_limit_days":raw["freshness"]["max_age_days"],
+        "probe_protocol":{k:coverage[k] for k in PROBE_PROTOCOL}, **mode,
         "boundary_region":source["boundary"]["region_id"]}
 
 
@@ -314,7 +359,9 @@ def assemble(paths, unavailable=(), expected=(), pbf=None, allow_legacy_rounding
             require(name not in seen and row["area_id"] not in area_ids and
                     row["boundary_relation"] not in boundary_ids, "City or authoritative area repeated")
             if common is not None:
-                mismatch = [key for key, v in common.items() if canonical(v) != canonical(protocol[key])]
+                mismatch = sorted(key for key in common.keys() | protocol.keys()
+                                  if key not in common or key not in protocol
+                                  or canonical(common[key]) != canonical(protocol[key]))
                 require(not mismatch, "Not comparable; different " + ", ".join(mismatch))
             else:
                 common = protocol
@@ -337,10 +384,15 @@ def assemble(paths, unavailable=(), expected=(), pbf=None, allow_legacy_rounding
     if expected_keys:
         missing_keys, unexpected = expected_keys - seen, seen - expected_keys
         require(not missing_keys and not unexpected, f"Declared cohort mismatch: absent={sorted(missing_keys)}, unexpected={sorted(unexpected)}")
+    archived = common["source_mode"] == "archived_osm_pbf"
+    if archived:
+        require(pbf is not None, "Archived cohort requires supplying the original local PBF")
+        require(Path(pbf).stat().st_size == common["archive_size"], "Archive PBF byte count differs")
     if pbf is not None:
         require(file_sha(pbf) == common["pbf_sha256"], "Supplied PBF bytes do not match the common source SHA-256")
     return {
-        "schema_version":SUMMARY_SCHEMA, "comparison_status":"comparable_same_input_protocol",
+        "schema_version":SUMMARY_SCHEMA,
+        "comparison_status":"comparable_same_input_protocol" if len(rows) >= 2 else "single_audited_baseline",
         "scope":dict(audited_cities=len(rows), unavailable_cities=len(missing), expected=list(expected),
                      confidence="model_only", regional_topology_assessed=False),
         "data_integrity":dict(pbf_bytes_rehashed=pbf is not None,
@@ -357,12 +409,17 @@ def md_cell(value):
 
 def markdown(result):
     protocol = result["shared_protocol"]
+    mode_line = (f"Офлайн-повтор архивного PBF; контрольный момент UTC: {protocol['reference_as_of_utc']}. "
+                 "Текущая свежесть не проверялась." if protocol["source_mode"] == "archived_osm_pbf" else
+                 "Свежесть зафиксирована на момент исходного расчёта, не на сегодня.")
     lines = ["# Сопоставление городов: пешеходная структура и сценарии", "",
+             mode_line,
              f"Срез OSM: **{protocol['as_of']}**. Рассчитано городов: **{len(result['cities'])}**; недоступно: **{len(result['unavailable'])}**.",
              f"Один PBF, одна версия расчёта. Порог **{protocol['thresholds']['minutes']} мин**, "
              f"скорость **{protocol['thresholds']['speed_m_s']} м/с**, привязка до **{protocol['thresholds']['snap_m']} м**.",
              f"SHA-256 снимка: `{protocol['pbf_sha256']}`.",
              f"Хеш исходного расчётного кода: `{protocol['methodology']['code_sha256']}`.",
+             "Геометрия: © OpenStreetMap contributors (ODbL).",
              ("Хеш PBF пересчитан по файлу." if result["data_integrity"]["pbf_bytes_rehashed"]
               else "Хеши сопоставлены по манифестам расчёта; байты PBF не предоставлены."),
              "", "## Исходное состояние", "",
@@ -383,7 +440,9 @@ def markdown(result):
         lines += ["| " + md_cell(row["name"]) + " | нет данных | — | — | — | — | — | — |"]
     lines += ["", "Проценты используют все размеченные ориентиры города, включая неизвестные. "
               "Близость рассчитана по направленной пешеходной сети, а не по прямой. Для порога использованы "
-              "исходные признаки сети до округления минут, а не подпись на карте."]
+              "исходные признаки сети до округления минут, а не подпись на карте. "
+              "К сетевому дефициту относится хотя бы один рассчитанный путь за порогом или отсутствие пути в графе; "
+              "неизвестный результат не считается отсутствием услуги."]
     for row in result["cities"]:
         differ = row["assessment"]["threshold_rounding_differences"]
         if any(differ.values()):

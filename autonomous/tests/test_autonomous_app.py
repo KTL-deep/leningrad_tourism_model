@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -133,7 +134,7 @@ def test_app_test_input_only_then_real_panel_and_map_using_local_fixture(tmp_pat
     monkeypatch.setenv("TOURISM_AUTONOMOUS_REPORT_SHA256", digest)
     ui = AppTest.from_file(script).run(timeout=20)
     assert not ui.exception and ui.header[0].value == "Тестоград"
-    assert [item.value for item in ui.subheader] == ["Карта", "До", "Что работает и где проблемы", "Сценарий", "Эффект"]
+    assert [item.value for item in ui.subheader] == ["Карта", "До", "Что работает и где проблемы", "Сценарий", "Эффект", "Условные меры: до и после"]
     def map_json():
         return json.loads(ui.get("deck_gl_json_chart")[0].proto.json)
 
@@ -195,3 +196,27 @@ def test_portable_installed_env_default_and_no_implicit_pbf_or_report(tmp_path, 
     conf = app.Config.from_env()
     assert conf.repo == tmp_path
     assert conf.pbf is None and conf.saved is None and conf.timeout == 2400
+
+@pytest.mark.skipif(not os.environ.get("TOURISM_TEST_ARCHIVED_REPORT"),reason="No real pinned archive supplied")
+def test_real_archive_reuses_exact_layers_for_portfolio(monkeypatch):
+    archived=Path(os.environ["TOURISM_TEST_ARCHIVED_REPORT"])
+    digest=sha256(archived.read_bytes()).hexdigest()
+    with pytest.raises(app.AppInputError):
+        app.verify_report(archived,expected_hash=digest)
+    report,_=app.verify_report(archived,expected_hash=digest,allow_archived=True)
+    assert report["city"]=="Лодейное Поле"
+    monkeypatch.setenv("TOURISM_AUTONOMOUS_REPORT",str(archived))
+    monkeypatch.setenv("TOURISM_AUTONOMOUS_REPORT_SHA256",digest)
+    ui=AppTest.from_file(str(app.ROOT/"autonomous_app.py"), default_timeout=75).run()
+    assert not ui.exception and not ui.error
+    assert ui.get("deck_gl_json_chart")
+    next(b for b in ui.button if b.label=="Рассчитать условные меры").click().run(timeout=75)
+    assert not ui.exception and not ui.warning
+    assert any("Лодейнопольский историко-краеведческий музей" in x.value for x in ui.text)
+    assert any("До внедрения независимо подтвердить" in x.value for x in ui.text)
+    assert any("17 ориентиров, 15 узлов сети" in x.value for x in ui.caption)
+    assert any("Критерий подтверждения:" in x.value for x in ui.text)
+    assert any(x.label=="Что проверить, если мера ещё не сформирована" for x in ui.expander)
+    table=next(t.value for t in ui.table if "66" in str(t.value))
+    row=table[table["Показатель"]=="Оба пути в пороге"].iloc[0]
+    assert (row["До"],row["После"],row["Изменение"])==("49","66","17")

@@ -94,7 +94,7 @@ def _reject_json_constant(value):
     raise ValueError(f"Nonfinite JSON: {value}")
 
 
-def verify_report(path, expected_city=None, expected_hash=None):
+def verify_report(path, expected_city=None, expected_hash=None, *, allow_archived=False):
     """Read only a complete local direct-PBF result; not a static preview or V2 report."""
     raw = read_limited(path, MAX_REPORT_BYTES)
     digest = sha256(raw).hexdigest()
@@ -109,10 +109,20 @@ def verify_report(path, expected_city=None, expected_hash=None):
         layer = report["city_development"]["map"]
         pbf = report["sources"]["pbf"]
         boundary = report["boundary"]
+        archive = report.get("archive_replay") or {}
+        freshness = report["freshness"]
+        archive_ok = allow_archived and expected_hash is not None and report["input_kind"] == "archived_osm_pbf" and (
+            freshness["status"] == "archive_replay" and freshness["live_freshness_checked"] is False
+            and archive["network_io"] is False and archive["cache_identity"] == ident
+            and archive["expected_pbf_sha256"] == pbf["sha256"]
+            and archive["implementation_sha256"] == report["methodology"]["code_sha256"]
+            and archive["reference_as_of_utc"] == freshness["reference_as_of_utc"]
+        )
+        live_ok = report["input_kind"] == "direct_osm_pbf" and freshness["status"] == "fresh" and not archive
         boundary_shape = shape(boundary["geometry"])
         west, south, east, north = boundary_shape.bounds
         require(report["schema_version"] == 3 and report["stage"] == "spatial_city_assessment"
-                and report["input_kind"] == "direct_osm_pbf" and report["status"] in {"partial", "succeeded"}
+                and (live_ok or archive_ok) and report["status"] in {"partial", "succeeded"}
                 and has_city_assessment(report["city_development"])
                 and {"diagnostics", "scenarios", "limitations"}.issubset(report["city_development"])
                 and all(isinstance(report["city_development"][k], list) for k in ("diagnostics", "scenarios", "limitations"))
@@ -127,7 +137,7 @@ def verify_report(path, expected_city=None, expected_hash=None):
                 and -180 <= west < east <= 180 and -85 < south < north < 85
                 and good_id(ident, HEX64) and report["source_run_id"] == ident[:32]
                 and good_id(report["area_id"], HEX64) and report["methodology"]["ai_runtime"] is False
-                and date.tzinfo is not None and report["freshness"]["status"] == "fresh"
+                and date.tzinfo is not None
                 and pbf["osm_timestamp"] == report["freshness"]["osm_timestamp"] == stamp
                 and good_id(pbf["sha256"], HEX64) and type(pbf["size"]) is int and pbf["size"] > 0
                 and all(good_id(report["sources"][name]["sha256"], HEX64) for name in ("boundary", "network", "poi")),
@@ -481,11 +491,161 @@ def _render_map(report, scenario, config):
     st.caption("Перетаскивание двигает карту, колесо и жест двумя пальцами меняют масштаб. © OpenStreetMap contributors (ODbL).")
 
 
+def _portfolio_paths(config, report):
+    script = ROOT / "city_portfolios.py"
+    if not script.is_file():
+        return None, "Модуль расчёта мер не установлен."
+    slot = config.cache / "layers" / report["cache_identity"]
+    if not all((slot / name).is_file() for name in ("manifest.json", "network.features", "poi.features")):
+        return None, "Нет привязанного к этому расчёту кэша улиц и объектов. Меры нельзя пересчитать."
+    source = report["sources"]["pbf"]
+    pbf = config.pbf or (config.cache / "provider" / ("northwestern-fed-district.osm.pbf." + source["sha256"]))
+    try:
+        require(pbf.is_file() and pbf.stat().st_size == source["size"],
+                "Нет локального снимка OSM для этого расчёта. Загрузки и повторного извлечения не будет.")
+    except (OSError, AppInputError) as err:
+        return None, str(err) if isinstance(err, AppInputError) else "Локальный снимок OSM недоступен."
+    return (script, pbf), None
+
+
+@st.cache_resource
+def _portfolio_lock():
+    return Lock()
+
+
+def _calculate_portfolio(config, report, path, digest, inputs):
+    script, pbf = inputs
+    require(_portfolio_lock().acquire(blocking=False), "Другой расчёт мер уже выполняется.")
+    try:
+        with tempfile.TemporaryDirectory(prefix="city-portfolio-") as directory:
+            output = Path(directory)
+            args = [sys.executable, "-B", str(script), str(path), "--repo", str(config.repo),
+                    "--cache", str(config.cache), "--pbf", str(pbf), "--output-dir", str(output)]
+            if report["input_kind"] == "archived_osm_pbf":
+                provenance = report["archive_replay"]
+                args += ["--archive-reference", provenance["reference_as_of_utc"],
+                         "--archive-pbf-sha256", provenance["expected_pbf_sha256"]]
+            try:
+                result = subprocess.run(args,cwd=ROOT,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL,timeout=min(config.timeout, 180),
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+            except subprocess.TimeoutExpired as err:
+                raise AppInputError("Расчёт мер не завершился за отведённое время.") from err
+            require(result.returncode == 0,
+                    "Расчёт мер отклонён. Проверьте происхождение снимка, хеш кэша и версию программы.")
+            data = json.loads(read_limited(output / (path.stem + ".portfolios.json"), MAX_REPORT_BYTES),
+                              parse_constant=_reject_json_constant)
+            require(data["schema_version"] == 1 and data["source_report_sha256"] == digest
+                    and data["source_run_id"] == report["source_run_id"] and data["area_id"] == report["area_id"]
+                    and data["pbf_sha256"] == report["sources"]["pbf"]["sha256"]
+                    and data["network_sha256"] == report["sources"]["network"]["sha256"],
+                    "Результат мер относится к другому снимку или расчёту.")
+            return data
+    finally:
+        _portfolio_lock().release()
+
+
+def _render_portfolios(config, report, path, digest):
+    st.subheader("Условные меры: до и после")
+    st.caption("Проверка вариантов на том же графе OSM. Охват — число отмеченных ориентиров, не люди и не прогноз спроса.")
+    result_key = ("portfolio-result", digest)
+    selected = st.session_state.get("portfolio_result")
+    data = selected[1] if selected and selected[0] == result_key else None
+    if data is None:
+        inputs, reason = _portfolio_paths(config, report)
+        if reason:
+            st.info(reason)
+            return
+        if not st.button("Рассчитать условные меры", key="portfolio-button-" + digest):
+            return
+        try:
+            with st.spinner("Сравниваем пакеты по сохранённой сети, без загрузки снимка."):
+                data = _calculate_portfolio(config, report, path, digest, inputs)
+            st.session_state["portfolio_result"] = result_key, data
+        except (AppInputError, OSError, ValueError, KeyError, TypeError) as err:
+            st.warning(str(err) if isinstance(err, AppInputError) else "Не удалось открыть результаты расчёта мер.")
+            return
+    packages = data.get("packages") or []
+    if not packages:
+        st.info("На этом снимке варианты по заданным правилам не сформированы. Это не отсутствие потенциала.")
+        return
+    st.caption(f"Сравниваем одну и ту же группу: {data.get('fixed_landmark_count', 'нет данных')} ориентиров. "
+               f"Порог: {data.get('threshold_minutes', 'нет данных')} мин. "
+               "Цена, спрос, часы работы и разрешения не проверены.")
+    if data.get("food_portfolio_status") == "no_added_known_coverage_at_tested_premises":
+        st.info("У проверенных площадок нет прироста известного охвата по этой модели. Другие места не исключены.")
+    diagnoses = {row["id"]: row for row in data.get("diagnostics", [])}
+    names = {row["id"]: row for row in data.get("candidate_sites", [])}
+    labels = {"navigation":"Навигация по существующей сети"}
+    for package in packages:
+        id_ = package.get("id")
+        ids = package.get("site_ids") or []
+        title = labels.get(id_,f"Проверка точек питания: {len(ids)}")
+        st.markdown("**" + title + "**")
+        st.text("Не рекомендация к строительству или открытию; гипотеза о доступности сервиса."
+                if ids else "Маршруты и ориентиры модели; нового сервиса не добавлено.")
+        if note := package.get("decision_note"):
+            if package.get("decision_status") == "verify_approaches_and_site_before_any_service_rollout":
+                st.warning(note)
+            else:
+                st.text(note)
+        if ids and (group := package.get("affected_population")):
+            arrival = group.get("arrival_status_distribution") or {}
+            attachment = group.get("attachment_status_distribution") or {}
+            def count(source, key):
+                v=source.get(key)
+                return str(v) if type(v) is int and v >= 0 else "неизвестно"
+            st.caption("Качество исходной оценки затронутой группы: "
+                       f"{count(group, 'landmark_records')} ориентиров, "
+                       f"{count(group, 'unique_walking_graph_nodes')} узлов сети. "
+                       f"От прибытия: в пороге {count(arrival,'within')}, вне порога {count(arrival,'beyond')}, "
+                       f"нет пути в модели {count(arrival,'no_path')}, неизвестно {count(arrival,'unknown')}. "
+                       f"Условно привязано к ближайшему узлу: {count(attachment if 'conditional_nearby_node' in attachment or not attachment else dict(attachment, conditional_nearby_node=0),'conditional_nearby_node')}.")
+        for name in package.get("addresses_diagnosis_ids", []):
+            issue=diagnoses.get(name, {})
+            if issue.get("baseline_count") is not None:
+                st.text(f"Исходная проблема: {issue.get('label', 'нет описания')} — "
+                        f"{issue['baseline_count']} из {issue.get('denominator','неизвестно')}.")
+        choices=package.get("routing_scenarios") or []
+        if choices:
+            with st.expander("Маршруты в навигационной мере"):
+                for choice in choices:
+                    st.text(choice.get("title","Название маршрута неизвестно"))
+        for site_id in ids:
+            site = names.get(site_id, {})
+            st.text(site.get("name") or "Название места неизвестно")
+            if re.fullmatch(r"(?:node|way|relation)/[0-9]+", site_id):
+                st.markdown(f"[Открыть объект в OpenStreetMap](https://www.openstreetmap.org/{site_id})")
+        coverage = package.get("coverage") or {}
+        rows = []
+        for field,label in (("arrival_within","До ориентира от прибытия"),
+                ("food_within","До питания от ориентира"),("both_within","Оба пути в пороге"),
+                ("overall_unknown","Неизвестный результат")):
+            metric = coverage.get(field) or {}
+            values = [(str(metric[key]) if metric.get(key) is not None else "Неизвестно")
+                      for key in ("before", "after", "delta")]
+            rows.append(dict(zip(("Показатель","До","После","Изменение"), [label,*values])))
+        st.table(rows)
+
+    no_measure = [row for row in diagnoses.values() if not row.get("measure_ids") and row.get("verification")]
+    if no_measure:
+        with st.expander("Что проверить, если мера ещё не сформирована"):
+            for issue in no_measure:
+                st.text(issue.get("label") or "Нет названия диагностической группы")
+                verification = issue["verification"]
+                if verification.get("action"):
+                    st.text("Проверить: " + verification["action"])
+                if verification.get("completion"):
+                    st.text("Критерий подтверждения: " + verification["completion"])
+
+
 def _results(config, report, path, digest):
     city = report["city_development"]
     st.header(report["city"])
     stamp = datetime.fromisoformat(report["as_of"].replace("Z", "+00:00")).astimezone(timezone.utc)
     st.caption(f"Снимок OSM: {stamp:%d.%m.%Y %H:%M} UTC. Частичная оценка по карте и пешеходной сети.")
+    if report["input_kind"] == "archived_osm_pbf":
+        st.caption("Архивный локальный повтор; текущая свежесть не проверялась.")
     scope = report["boundary"]["properties"].get("geometry_kind")
     if scope == "osm_settlement_outline":
         st.caption("Территория расчёта — контур населённого пункта из OSM, не юридическая граница.")
@@ -500,6 +660,7 @@ def _results(config, report, path, digest):
         st.info("Сценарии не сформированы по доступным данным. Показано исходное состояние.")
     _render_map(report, scenario, config)
     render_city_assessment(st, city, scenario)
+    _render_portfolios(config, report, path, digest)
     with st.expander("Источники и пределы проверки"):
         for note in city["limitations"]:
             if isinstance(note, str):
@@ -558,7 +719,7 @@ def main():
     else:
         return
     try:
-        report, digest = verify_report(path, expected, digest)
+        report, digest = verify_report(path, expected, digest, allow_archived=job is None)
         _results(config, report, path, digest)
     except (AppInputError, OSError) as err:
         st.error(str(err) if isinstance(err, AppInputError) else "Не удалось открыть сохранённый результат.")
