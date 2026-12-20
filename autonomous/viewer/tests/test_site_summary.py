@@ -4,7 +4,7 @@ import unittest
 
 from compare_site import compare, read_page
 from export_regional import make_html
-from site_summary import build
+from site_summary import build, food_map, walking_map
 import test_export_regional
 
 
@@ -32,6 +32,8 @@ class SummaryTest(unittest.TestCase):
         html = (out / "index.html").read_text()
         self.assertIn("Было", html)
         self.assertIn("Стало", html)
+        self.assertIn('id="scenario-map"', html)
+        self.assertNotIn("/* SITE_MAP */", html)
         self.assertNotIn("</script> alternative", html)
         self.assertIn(r"\u003c/script\u003e alternative", html)
         self.assertEqual(data["cities"][0]["options"][0]["rows"][0]["delta"], -2)
@@ -52,3 +54,24 @@ class SummaryTest(unittest.TestCase):
         self.assertFalse(result["same_source"]["pbf_sha256"])
         name = saved["cities"][0]["id"]
         self.assertEqual(result["cities_changed"][name]["cohort"]["new"]["unknown"], 2)
+
+    def test_map_uses_only_recorded_routes_and_package_points(self):
+        def feature(role, coords):
+            return {"properties": {"role": role},
+                    "geometry": {"type": "LineString", "coordinates": coords}}
+        before = [[28, 60], [28.2, 60.2]]
+        after = [[28, 60], [28.1, 60.18], [28.2, 60.2]]
+        s = {"map": {"features": [feature("alternative", after), feature("corridor", before)]}}
+        m = walking_map(s)
+        self.assertEqual(m["before"], before)
+        self.assertEqual(m["after"], after)
+        self.assertIsNone(walking_map({"map": {"features": [feature("corridor", before)]}}))
+        portfolio = {
+            "candidate_sites": [{"id": "same", "mapped_point": [28, 60]},
+                                {"id": "other", "mapped_point": [29, 61]}],
+            "gains": [{"id": "same", "coords": [28.5, 60.5]},
+                      {"id": "outside", "coords": [29, 61]}],
+        }
+        m = food_map({"site_ids": ["same"], "newly_reached_known_food_gaps": ["same"]}, portfolio)
+        self.assertEqual([x["xy"] for x in m["added"]], [[28, 60]])
+        self.assertEqual([x["xy"] for x in m["changed"]], [[28.5, 60.5]])
