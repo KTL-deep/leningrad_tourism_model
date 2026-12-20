@@ -5,6 +5,7 @@ import re
 DAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 CLOCK = r"(?:[01]\d|2[0-3]):[0-5]\d"
 RULE = re.compile(rf"(?:(Mo|Tu|We|Th|Fr|Sa|Su)(?:-(Mo|Tu|We|Th|Fr|Sa|Su))?\s+)?({CLOCK})\s*-\s*({CLOCK}|24:00)")
+OFF_RULE = re.compile(r"(Mo|Tu|We|Th|Fr|Sa|Su)(?:-(Mo|Tu|We|Th|Fr|Sa|Su))?\s+off")
 VERSION = "development-trip-v1"
 
 
@@ -42,17 +43,21 @@ def windows(raw, day):
     periods, seen = [], set()
     for part in rules:
         m = RULE.fullmatch(part.strip())
-        if m is None:
-            return None
-        first, last, start, end = m.groups()
-        a, b = minute(start), minute(end)
-        if b <= a:
+        off = OFF_RULE.fullmatch(part.strip()) if m is None else None
+        if m is not None:
+            first, last, start, end = m.groups()
+            a, b = minute(start), minute(end)
+            if b <= a:
+                return None
+        elif off is not None:
+            first, last = off.groups()
+        else:
             return None
         days = range(7) if first is None else range(DAYS.index(first), DAYS.index(last or first) + 1)
         if not days or seen.intersection(days):
             return None  # avoid unsupported overwrite/holiday/overlapping weekly rules
         seen.update(days)
-        if DAYS.index(day) in days:
+        if m is not None and DAYS.index(day) in days:
             periods.append((a, b))
     return periods
 
