@@ -454,7 +454,7 @@ def orchestrate(opts):
     if getattr(opts, "develop", False):
         from development_workflow import build as build_development
         outcome = build_development(out, list(dict.fromkeys([opts.cache, *opts.layers_cache])),
-                                    pbf, out / "development")
+                                    pbf, out / "development", operating=opts.operating_conditions)
         require(not outcome["missing"], "Development run incomplete; see development/development-manifest.json")
         # Development has its own manifest bound to this run; do not mutate the frozen input.
         return manifest | {"development_run_id": outcome["run_id"], "development_entry_point": "development/index.html"}
@@ -487,6 +487,8 @@ def main(argv=None):
                       help="Calculate the selected cities (default: all six) and generate a local before/after Site")
     p.add_argument("--develop", action="store_true",
                    help="Also evaluate development packages for a typical round trip and build its offline Site")
+    p.add_argument("--operating-conditions", type=Path,
+                   help="Explicit exact-date offline conditions for the development trip")
     p.add_argument("--method-url", help="HTTPS pinned methodology URL for review")
     for option in ("timetable", "proxy-sensitivity"):
         p.add_argument("--" + option, nargs=2, metavar=("PATH", "SHA256"),
@@ -499,6 +501,8 @@ def main(argv=None):
     opts = p.parse_args(argv)
     if opts.develop and opts.review_exporter:
         p.error("--develop cannot be combined with a custom review exporter")
+    if opts.operating_conditions and not opts.develop:
+        p.error("--operating-conditions requires --develop")
     opts.build_site = opts.build_site or opts.develop
     try:
         require(opts.max_age_days > 0 and opts.max_pairs > 0 and opts.max_fragility_edges >= 0,

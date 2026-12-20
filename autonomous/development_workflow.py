@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, replace
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 import sys
@@ -13,6 +14,7 @@ import live_pbf_city as runner
 import regional_workflow as regional
 from development.itinerary import RouteCache, compare, edge_id
 from development.protocol import Profile, VERSION
+from development.operating_conditions import validate as validate_operating_conditions
 
 REPO = Path(__file__).resolve().parents[1]
 if "src" not in sys.modules:
@@ -192,7 +194,7 @@ def package_cards(new, plan, closed):
     }
 
 
-def output_city(doc, p, psha, road, cache, source):
+def output_city(doc, p, psha, road, cache, source, dated=None):
     layers = portfolio.load_bound_layers(doc, cache, runner)
     coords, ways = walking.way_records(layers["network"])
     graph, quality = walking.build_graph(coords, ways, pipeline._node_tags(source, coords))
@@ -203,6 +205,11 @@ def output_city(doc, p, psha, road, cache, source):
     start, stop, closed, sid = anchor_case(doc, graph, points, tags)
     meals = [place(f, tags.get(f["properties"]["id"], {}), "food")
              for f in points if f["properties"].get("role") == "food" and f["properties"].get("node_id") in graph]
+    dated = dated or {}
+    for q in [*meals, *([stop] if stop else [])]:
+        if (row := dated.get((doc["city"],q["role"],q["id"]))) is not None:
+            q["dated_conditions"] = row
+    used_operating = [f for f in [*meals,*([stop] if stop else [])] if "dated_conditions" in f]
     base_minutes = Profile()
     site, plan = select_new(p, graph)
     router = RouteCache(graph)
@@ -244,7 +251,10 @@ def output_city(doc, p, psha, road, cache, source):
     return {"schema": VERSION, "source_report_sha256": psha, "source_pbf_sha256": basis["sha256"],
             "source_run_id": doc["source_run_id"], "osm_as_of": doc["as_of"], "profile": asdict(base_minutes),
             "passport": passport, "base_case_selection": "first ranked named V3 case, reserve case preferred before reviewing new model outcomes",
-            "source_case_id": sid, "model_incident": closed,
+            "source_case_id": sid, "dated_operating_conditions_applied": [
+                {"id":q["id"], "role":q["role"], "source":q["dated_conditions"]["source"],
+                 "service_date":q["dated_conditions"]["service_date"]}
+                for q in used_operating], "model_incident": closed,
             "model_incident_line": [list(graph.nodes[node]["coordinate"]) for node in closed[:2]] if closed else None,
             "packages": package_cards(site, plan, closed),
             "comparison": matrix, "effects": effects(matrix), "duration_sensitivity": sensitivity,
@@ -280,7 +290,7 @@ def field_plan(report):
             "checks":checks}
 
 
-def build(root, cache, pbf, out, selection=None):
+def build(root, cache, pbf, out, selection=None, operating=None):
     root, pbf = root.resolve(strict=True), pbf.resolve(strict=True)
     require(out.parent.is_dir() and not out.exists() and not out.is_symlink(), "Use a fresh output directory")
     m = verify_manifest(root)
@@ -297,6 +307,17 @@ def build(root, cache, pbf, out, selection=None):
     selection = selection or [r["city"] for r in m["cities"]]
     require(len(selection)==len(set(selection)) and set(selection)<=known, "Select a city from the verified run once")
     requested = set(selection)
+    dated = None
+    operating_proof = None
+    if operating is not None:
+        public, body = regional.read(operating)
+        dated = validate_operating_conditions(public,requested)
+        local_day=datetime.fromisoformat(common["osm_timestamp"].replace("Z","+00:00")).astimezone(
+            timezone(timedelta(hours=3))).date()
+        require(date.fromisoformat(public["service_date"])>=local_day,
+                "The modeled trip date cannot predate the local date of the map snapshot")
+        operating_proof = {"sha256":sha256(body).hexdigest(),"date":public["service_date"],
+                           "date_is_separate_from_osm_snapshot":True,"booking_transactions":"never_performed"}
     road_path = "regional-road-network.json"
     road = checked(root, m, road_path) if road_path in m["artifacts"] else None
     if road:
@@ -327,17 +348,23 @@ def build(root, cache, pbf, out, selection=None):
             require(row["source_report_sha256"] == m["artifacts"][row["report"]]["sha256"], "Unexpected city report binding")
             slug = regional.CITY_IDS.get(city, "")
             require(slug, "Missing study city identifier")
-            r = output_city(doc, pp, row["source_report_sha256"], road_context(road, slug), cache, pbf)
+            r = output_city(doc, pp, row["source_report_sha256"], road_context(road, slug), cache, pbf, dated)
             regional.emit(stage/(slug+".json"), r)
             regional.emit(stage/(slug+"-field-plan.json"), field_plan(r))
             items.append(r)
         require(regional.proof(pbf)==pbf_proof, "PBF changed during scenario evaluation")
+        if operating_proof is not None:
+            used={(r["passport"]["city"],x["role"],x["id"])
+                  for r in items for x in r["dated_operating_conditions_applied"]}
+            operating_proof["unused_place_records"]=[
+                {"city":city,"role":role,"osm_id":ref} for city,role,ref in sorted(set(dated)-used)]
         require(all(regional.proof(path)["sha256"]==fingerprint[key] for key,path in sources.items()),
                 "Development source changed during scenario evaluation")
         if items:
             (stage/"index.html").write_text(render(items, missing),encoding="utf-8")
         manifest = {"schema": VERSION, "base_run_id":m["run_id"], "source":common, "cities":[i["passport"]["city"] for i in items],
                     "missing": missing, "independent_validation":"not_supplied",
+                    "dated_operating_conditions":operating_proof,
                     "code_sha256":fingerprint,
                     "artifacts":{p.name:regional.proof(p) for p in sorted(stage.iterdir())}}
         manifest["run_id"] = digest(manifest)[:32]
@@ -354,9 +381,11 @@ def main():
     parser.add_argument("--pbf", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--city", action="append")
+    parser.add_argument("--operating-conditions", type=Path,
+                        help="Optional offline source record explicitly valid for one local day")
     args = parser.parse_args()
     try:
-        result = build(args.run,args.cache,args.pbf,args.out,args.city)
+        result = build(args.run,args.cache,args.pbf,args.out,args.city,args.operating_conditions)
     except (OSError,ValueError,TypeError,KeyError) as err:
         parser.exit(2, f"Development workflow rejected: {err}\n")
     print(regional.canon({k:result[k] for k in ("run_id","cities","missing","independent_validation")}).decode())

@@ -11,7 +11,7 @@ def pack(reports, missing):
             cases[case] = {}
             for mode, value in modes.items():
                 cases[case][mode] = {k:value.get(k) for k in ("status","reason","meal","walk_seconds",
-                    "total_seconds","structural_min_seconds","waiting_seconds","uses_hypothetical_service")}
+                    "total_seconds","structural_min_seconds","waiting_seconds","uses_hypothetical_service","booking_required_not_booked","operating_window_unknown")}
                 cases[case][mode]["lines"] = [leg["line"] for leg in value["legs"]]
         p = r["passport"]
         cities.append({"city":p["city"],"boundary":p["boundary"],"anchors":p["preset_anchors"],

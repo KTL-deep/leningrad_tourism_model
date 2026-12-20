@@ -33,7 +33,7 @@ svg circle{stroke:white;stroke-width:1.2;vector-effect:non-scaling-stroke}a{colo
 'use strict';
 const data=JSON.parse(document.getElementById('trip-data').textContent), e=id=>document.getElementById(id);
 const svg=e('map'), sn='http://www.w3.org/2000/svg';
-const status={fits_reported_osm_hours:'Укладывается по тегам OSM',structural_only_unknown_hours:'Укладывается по сети, часы неизвестны',exceeds_budget_even_without_waits:'Дольше лимита даже без ожидания',does_not_fit_reported_schedule:'Не укладывается по тегам времени',insufficient_inputs:'Недостаточно данных',fixed_route_interrupted:'Исходный путь затронут',no_path:'Нет пути в модели'};
+const status={dated_slot_booking_required:'Расчётный слот; запись обязательна и не подтверждена',fits_dated_source_with_other_reported_hours:'Укладывается по загруженным часам и тегам',fits_reported_osm_hours:'Укладывается по тегам OSM',structural_only_unknown_hours:'Укладывается по сети, часы неизвестны',exceeds_budget_even_without_waits:'Дольше лимита даже без ожидания',does_not_fit_reported_schedule:'Не укладывается по тегам времени',insufficient_inputs:'Недостаточно данных',fixed_route_interrupted:'Исходный путь затронут',no_path:'Нет пути в модели'};
 const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1,useGrouping:false});
 const min=t=>typeof t==='number'?fmt.format(t/60)+' мин':'нет данных';
 function add(p,tag,value){let b=document.createElement(tag);b.textContent=value;p.append(b);return b}
@@ -69,6 +69,8 @@ function draw(){
  }
  if(card.site)e('action').textContent+=' Кандидат: '+card.site.name+'.';
  if(b.uses_hypothetical_service)e('action').textContent+=' Услуга в расчёте условная.';
+ if(b.booking_required_not_booked)e('action').textContent+=' Наличие записи не проверялось.';
+ if(b.operating_window_unknown&&b.booking_required_not_booked)e('action').textContent+=' Часы части объектов неизвестны.';
  e('control').textContent=mode==='incident'?'Контроль: простая перестройка маршрута без новой меры. '+status[c.status]+'. '+min(c.total_seconds)+'. Отказ участка не является наблюдаемым закрытием.':'Часы из OSM не подтверждают фактический режим работы.';
  e('source').textContent='Снимок OSM: '+city.source_date;
  drawing(a,b,city,mode);

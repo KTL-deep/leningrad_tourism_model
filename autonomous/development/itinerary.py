@@ -4,6 +4,7 @@ from __future__ import annotations
 import networkx as nx
 
 from development.protocol import Profile, visit
+from development.operating_conditions import visit_with_conditions
 
 WEIGHT = "travel_time_s"
 
@@ -80,7 +81,7 @@ def best_trip(graph, start, stop, meals, profile=Profile(), *, closed=None, rout
     by_food = router.distances(target,closed)
     back = router.distances(origin,closed,reverse=True)
     arrival = start_time + outward
-    vstart, vend, status_stop = visit(arrival, profile.visit_min * 60, stop.get("hours"), profile.weekday)
+    vstart, vend, status_stop = visit_with_conditions(arrival, profile.visit_min * 60, profile.weekday, stop, visit)
     geometry_options = []
     schedule_options = []
     for meal in meals:
@@ -93,7 +94,7 @@ def best_trip(graph, start, stop, meals, profile=Profile(), *, closed=None, rout
         if vstart is None:
             continue
         when = vend + by_food[n]
-        fs, fe, status_food = visit(when, profile.meal_min * 60, meal.get("hours"), profile.weekday)
+        fs, fe, status_food = visit_with_conditions(when, profile.meal_min * 60, profile.weekday, meal, visit)
         if fs is None:
             continue
         hours_unknown = status_stop == "unknown" or status_food == "unknown"
@@ -104,7 +105,10 @@ def best_trip(graph, start, stop, meals, profile=Profile(), *, closed=None, rout
     fit = [row for row in schedule_options if row[0] <= end_time]
     if fit:
         finish, hours_unknown, _, meal, walking, timing, food_status = min(fit, key=lambda a: (a[1], a[0], a[2]))
-        status = "structural_only_unknown_hours" if hours_unknown else "fits_reported_osm_hours"
+        status = ("dated_slot_booking_required" if "dated_slot_booking_required" in (status_stop,food_status)
+                  else "structural_only_unknown_hours" if hours_unknown
+                  else "fits_dated_source_with_other_reported_hours" if "dated_source_window" in (status_stop,food_status)
+                  else "fits_reported_osm_hours")
     else:
         finish, _, meal, walking = min(geometry_options, key=lambda a: (a[0], a[1]))
         timing = None
@@ -128,6 +132,8 @@ def best_trip(graph, start, stop, meals, profile=Profile(), *, closed=None, rout
             "waiting_seconds": round(timing[1]-timing[0] + timing[4]-timing[3], 3) if fit else None,
             "schedule_seconds_from_local_midnight": schedule,
             "attraction_window": status_stop, "meal_window": food_status,
+            "booking_required_not_booked": "dated_slot_booking_required" in (status_stop,food_status),
+            "operating_window_unknown": "unknown" in (status_stop,food_status),
             "meal": {k: v for k, v in meal.items() if k != "hours"},
             "uses_hypothetical_service": bool(meal.get("conditional")), "legs": legs}
 
