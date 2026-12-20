@@ -17,6 +17,8 @@ CITIES = ("Выборг", "Приозерск", "Кингисепп", "Луга"
 CITY_IDS = dict(zip(CITIES, ("vyborg", "priozersk", "kingisepp", "luga",
                             "lodeynoye_pole", "tikhvin")))
 REGION = "Ленинградская область"
+SITE_METHOD_URL = ("https://github.com/KTL-deep/leningrad_tourism_model/blob/"
+                   "c477a3cf54181882f0c64fb5e5f03774b3e1f3fe/docs/autonomous_transfer_protocol.md")
 HEX = re.compile(r"[0-9a-f]{64}")
 METHOD = ("id", "classifier", "code_sha256", "code_components",
           "threshold_minutes", "walking_speed_m_s", "attachment_limit_m",
@@ -295,6 +297,70 @@ def workflow_mode(opts, common=None):
     return "fresh_city_calculation"
 
 
+def export_review(opts, rows, common, out):
+    """Render the checked cohort; the Site is not a data source or deployment target."""
+    require(common is not None and all("report" in r and r["city"] in CITY_IDS for r in rows),
+            "Review export requires the calculated reports from the supported city cohort")
+    if opts.build_site:
+        require(all(r.get("portfolio") for r in rows),
+                "Site export requires a portfolio for every selected city")
+    config = {
+        "method_url": opts.method_url,
+        "cities": [{"slug": CITY_IDS[r["city"]].replace("_", "-"), "city": r["city"],
+                    "report": r["report"], "sha256": r["source_report_sha256"],
+                    "pbf_sha256": common["pbf"]["sha256"], "run_id": r["source_run_id"]}
+                   for r in rows],
+    }
+    viewer = Path(__file__).resolve().parent / "viewer"
+    if opts.build_site:
+        slugs = [r["slug"] for r in config["cities"]]
+        config["root_city"] = "vyborg" if "vyborg" in slugs else slugs[0]
+        exporter = viewer / "build_local_review.py"
+        dest = out / "review"
+        extra = ["--city-exporter", str(viewer / "export_cities.py")]
+    else:
+        exporter = opts.review_exporter.resolve(strict=True)
+        dest = out / "review"
+        extra = []
+    emit(out / "review-input.json", config)
+    args = [sys.executable, "-B", str(exporter), "--manifest",
+            str((out / "review-input.json").resolve()), "--out", str(dest.resolve()), *extra]
+    for r in rows:
+        phase = r.get("portfolio")
+        if phase:
+            args.extend(["--portfolio", str((out / phase["path"]).resolve()), phase["sha256"]])
+    regional = out / "regional-road-network.json"
+    specs = []
+    if regional.is_file():
+        specs.append(("regional", (str(regional.resolve()), proof(regional)["sha256"])))
+    elif opts.build_site and {r["city"] for r in rows} == set(CITIES):
+        raise ValueError("Full Site export requires the bound regional road report")
+    if opts.build_site:
+        for option in ("timetable", "proxy_sensitivity"):
+            spec = getattr(opts, option)
+            if spec:
+                path, digest = spec
+                specs.append((option.replace("_", "-"), (str(Path(path).resolve(strict=True)), digest)))
+    for option, spec in specs:
+        args.extend(["--" + option, *spec])
+    pages = [dest / "regional" / "index.html"]
+    if opts.build_site:
+        pages.extend((dest / "index.html", dest / "cities" / "index.html"))
+        pages.extend(dest / "cities" / (city["slug"] + ".html") for city in config["cities"])
+    require(subprocess.run(args, check=False).returncode == 0
+            and all(page.is_file() for page in pages), "Local review export failed")
+    if opts.build_site:
+        sys.path.insert(0, str(viewer))
+        try:
+            from site_summary import build
+            build(out / "review-input.json", out / "site", specs, [
+                (out / r["portfolio"]["path"], r["portfolio"]["sha256"]) for r in rows])
+        finally:
+            sys.path.pop(0)
+        return "site/index.html"
+    return "review/regional/index.html"
+
+
 def orchestrate(opts):
     names = opts.city or CITIES
     require(len(names) <= 50 and len(set(names)) == len(names), "City names must be distinct")
@@ -366,27 +432,9 @@ def orchestrate(opts):
                               names, pbf)
         emit(out / "comparison.json", comparison)
         (out / "comparison.md").write_text(markdown(comparison), encoding="utf-8")
-    if opts.review_exporter:
-        require(common is not None and all("report" in r for r in rows),
-                "Review export requires a complete city cohort")
-        emit(out / "review-input.json", {
-            "method_url": opts.method_url,
-            "cities": [{"slug": CITY_IDS[r["city"]].replace("_", "-"), "city": r["city"],
-                        "report": r["report"], "sha256": r["source_report_sha256"],
-                        "pbf_sha256": common["pbf"]["sha256"], "run_id": r["source_run_id"]}
-                       for r in rows],
-        })
-        args = [sys.executable, str(opts.review_exporter.resolve(strict=True)), "--manifest",
-                str((out / "review-input.json").resolve()), "--out", str((out / "review").resolve())]
-        for r in rows:
-            phase = r.get("portfolio")
-            if phase:
-                args.extend(["--portfolio", str((out / phase["path"]).resolve()), phase["sha256"]])
-        regional_path = out / "regional-road-network.json"
-        if regional_path.is_file():
-            args.extend(["--regional", str(regional_path.resolve()), proof(regional_path)["sha256"]])
-        require(subprocess.run(args, check=False).returncode == 0
-                and (out / "review/regional/index.html").is_file(), "Local review export failed")
+    entry_point = None
+    if opts.review_exporter or opts.build_site:
+        entry_point = export_review(opts, rows, common, out)
     manifest = {"schema": "regional-workflow-manifest-v1",
                 "status": "partial" if any(r["status"] != "succeeded" for r in rows) else "succeeded",
                 "mode": workflow_mode(opts, common),
@@ -399,8 +447,17 @@ def orchestrate(opts):
                 "artifacts": {p.relative_to(out).as_posix(): proof(p)
                               for p in sorted(out.rglob("*")) if p.is_file()},
                 "workflow_sha256": proof(Path(__file__))["sha256"]}
+    if entry_point is not None:
+        manifest["review_entry_point"] = entry_point
     manifest["run_id"] = sha256(canon(manifest)).hexdigest()[:32]
     emit(out / "run-manifest.json", manifest)
+    if getattr(opts, "develop", False):
+        from development_workflow import build as build_development
+        outcome = build_development(out, list(dict.fromkeys([opts.cache, *opts.layers_cache])),
+                                    pbf, out / "development", operating=opts.operating_conditions)
+        require(not outcome["missing"], "Development run incomplete; see development/development-manifest.json")
+        # Development has its own manifest bound to this run; do not mutate the frozen input.
+        return manifest | {"development_run_id": outcome["run_id"], "development_entry_point": "development/index.html"}
     return manifest
 
 
@@ -424,32 +481,62 @@ def main(argv=None):
     p.add_argument("--regional-derivative", type=Path, help="Reuse a frozen road extract (no PBF reparse)")
     p.add_argument("--regional-derivative-sha256")
     p.add_argument("--extraction-city-reports", type=Path, help="Original cohort that generated reused archive derivative")
-    p.add_argument("--review-exporter", type=Path, help="Local export_regional.py (does not publish)")
+    view = p.add_mutually_exclusive_group()
+    view.add_argument("--review-exporter", type=Path, help="Local export_regional.py overlay (does not publish)")
+    view.add_argument("--build-site", action="store_true",
+                      help="Calculate the selected cities (default: all six) and generate a local before/after Site")
+    p.add_argument("--develop", action="store_true",
+                   help="Also evaluate development packages for a typical round trip and build its offline Site")
+    p.add_argument("--operating-conditions", type=Path,
+                   help="Explicit exact-date offline conditions for the development trip")
     p.add_argument("--method-url", help="HTTPS pinned methodology URL for review")
+    for option in ("timetable", "proxy-sensitivity"):
+        p.add_argument("--" + option, nargs=2, metavar=("PATH", "SHA256"),
+                       help="Optional verified Site input; never inferred from modeled roads")
     p.add_argument("--archive-as-of", help="UTC reference for offline archived calculation")
     p.add_argument("--archive-sha256", help="Pinned source SHA-256 for offline archival mode")
     p.add_argument("--max-age-days", type=int, default=7)
     p.add_argument("--max-pairs", type=int, default=24)
     p.add_argument("--max-fragility-edges", type=int, default=16)
     opts = p.parse_args(argv)
+    if opts.develop and opts.review_exporter:
+        p.error("--develop cannot be combined with a custom review exporter")
+    if opts.operating_conditions and not opts.develop:
+        p.error("--operating-conditions requires --develop")
+    opts.build_site = opts.build_site or opts.develop
     try:
         require(opts.max_age_days > 0 and opts.max_pairs > 0 and opts.max_fragility_edges >= 0,
                 "Invalid runtime limits")
         require(bool(opts.archive_as_of) == bool(opts.archive_sha256) and
                 (not opts.archive_as_of or opts.pbf is not None),
                 "Archive mode requires UTC reference, source SHA-256 and local PBF")
+        require(opts.build_site or not (opts.timetable or opts.proxy_sensitivity),
+                "Site sidecars require --build-site")
+        if opts.build_site:
+            selected = set(opts.city or CITIES)
+            require(selected <= set(CITIES), "--build-site accepts the six study cities; repeat --city to select")
+            require(selected == set(CITIES) or not any(
+                (opts.regional_runner, opts.regional_report, opts.regional_derivative, opts.proxy_sensitivity)),
+                "Road routing and proxy sensitivity require all six cities")
+            phases = Path(__file__).resolve().parent
+            if not (opts.portfolio_runner or opts.portfolios):
+                opts.portfolio_runner = phases / "city_portfolios.py"
+            if selected == set(CITIES) and not (opts.regional_runner or opts.regional_report):
+                opts.regional_runner = phases / "regional_road_network.py"
+            opts.method_url = opts.method_url or SITE_METHOD_URL
         require(bool(opts.regional_derivative) == bool(opts.regional_derivative_sha256)
                 and (not opts.regional_derivative or opts.regional_runner)
                 and (not opts.extraction_city_reports or opts.regional_derivative),
                 "Use the regional runner with both derivative and digest, or neither")
-        require(bool(opts.review_exporter) == bool(opts.method_url),
+        require(opts.build_site or bool(opts.review_exporter) == bool(opts.method_url),
                 "Review exporter requires an explicit pinned methodology URL")
         manifest = orchestrate(opts)
     except (OSError, KeyError, ValueError, TypeError) as error:
         print(f"Workflow rejected: {error}", file=sys.stderr)
         return 2
-    print(json.dumps({"run_id": manifest["run_id"], "status": manifest["status"],
-                      "mode": manifest["mode"]}, ensure_ascii=False))
+    summary = {k: manifest[k] for k in ("run_id", "status", "mode", "review_entry_point", "development_run_id", "development_entry_point")
+               if k in manifest}
+    print(json.dumps(summary, ensure_ascii=False))
     return 2 if any(r["status"] == "not_calculated" for r in manifest["cities"]) else 0
 
 

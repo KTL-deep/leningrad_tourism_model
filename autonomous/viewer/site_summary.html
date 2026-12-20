@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Туристические сценарии</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f1;color:#182722;font:16px/1.5 system-ui,sans-serif}
+main{width:min(760px,100%);margin:auto;padding:clamp(16px,5vw,48px)}
+h1{font-size:clamp(1.7rem,5vw,2.7rem);margin:.1em 0 .4em;line-height:1.15}
+h2{font-size:1.22rem;margin:0 0 .6rem}section{margin:1rem 0;padding:clamp(12px,3vw,24px);background:#fff;border:1px solid #d5dfd9;border-radius:16px}
+label{display:grid;gap:.3rem;font-weight:650}select{font:inherit;padding:.45rem;width:100%;margin-bottom:.55rem;border:1px solid #84968d;border-radius:8px;background:#fff;color:inherit}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.metrics p{margin:0;padding:.55rem;background:#edf3ed;border-radius:8px}.metrics strong{display:block;font-size:1.35rem}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:right;border-top:1px solid #dce5df;padding:.45rem .3rem}th:first-child,td:first-child{text-align:left}
+a{color:#14604a}.muted{color:#42584d;font-size:.88rem}.note{margin:.5rem 0}.scroll{overflow-x:auto}
+th:not(:first-child),td:not(:first-child){white-space:nowrap}
+@media(max-width:520px){table{font-size:.82rem}th,td{padding:.4rem .18rem}.metrics p{font-size:.83rem;padding:.45rem;overflow-wrap:anywhere}}
+
+#scenario-map{display:block;width:100%;height:auto;background:#edf2ed;border:1px solid #ccd9d1;border-radius:12px}
+#map-controls,.map-legend{display:flex;flex-wrap:wrap;gap:.45rem;margin:.5rem 0;padding:0}
+#map-controls[hidden],#map-panel[hidden]{display:none}
+#map-controls button{font:inherit;min-height:44px;padding:.3rem .8rem;border:1px solid #82958b;border-radius:8px;color:#21382e;background:white;cursor:pointer}
+#map-controls button[aria-pressed=true]{background:#1b5944;color:white;border-color:#1b5944}
+.map-legend{list-style:none;font-size:.84rem;column-gap:1rem}
+.map-legend li{display:flex;align-items:center;gap:.38rem}
+.map-key{display:inline-block;width:11px;height:11px;border-radius:50%;background:#7c8e86;flex:none}
+.key-before,.key-after{width:24px;height:0;border-radius:0;background:none;border-top:3px dashed #28362f}
+.key-after{border-top:4px solid #0a63bd}.key-change{background:none;width:24px;height:0;border-top:5px solid #673bb1;border-radius:0}
+.key-added{background:#007f78;border-radius:0;transform:rotate(45deg);margin:0 2px}
+.key-gap{background:#c96c22}.key-gain,.key-both{background:#16743f}.key-both{border:2px solid #da7e29}
+#map-detail:empty{display:none}
+#scenario-map path:not(.map-pin path){fill:none;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+#scenario-map .city-boundary{stroke:#89a793;stroke-width:1;stroke-dasharray:3 4}
+#scenario-map .context-street{stroke:#d2ddd4;stroke-width:.7}
+#scenario-map .context-major{stroke:#becdc1;stroke-width:1.15}
+#scenario-map .route-before{stroke:#34423b;stroke-width:2.4;stroke-dasharray:4 4}
+#scenario-map .route-before.outline{stroke:#fff;stroke-width:6;stroke-dasharray:none}
+#scenario-map .route-after{stroke:#0a63bd;stroke-width:4.7}
+#scenario-map .route-change{stroke:#673bb1;stroke-width:6.2}
+#scenario-map .map-pin circle,#scenario-map .map-pin path{stroke:white;stroke-width:1.3;vector-effect:non-scaling-stroke;fill:#415852}
+#scenario-map .map-pin.existing circle{fill:#73847e}
+#scenario-map .map-pin.added path{fill:#007f78;stroke:#003b37}
+#scenario-map .map-pin.gap circle{fill:#c96c22}
+#scenario-map .map-pin.gain circle,#scenario-map .map-pin.gain-both circle{fill:#16743f}
+#scenario-map .map-pin.gain-both circle{stroke:#da7e29;stroke-width:2.3}
+#scenario-map .map-pin[tabindex]{cursor:pointer}
+#scenario-map .map-pin:focus{outline:none}
+#scenario-map .map-pin:focus circle,#scenario-map .map-pin:focus path{stroke:#172f28;stroke-width:3}
+#scenario-map .map-scale{stroke:#34423b;stroke-width:1.3}
+#scenario-map .map-scale-label{font-size:23px;fill:#34423b;paint-order:stroke;stroke:#edf2ed;stroke-width:4}
+</style>
+<main>
+<h1>Туристические сценарии</h1>
+<label>Город<select id="city"></select></label>
+<section><h2>Сейчас</h2><p id="threshold" class="muted note"></p><div id="baseline" class="metrics"></div></section>
+<section>
+<h2>Что изменится</h2>
+<label id="scenario-label">Сценарий<select id="scenario"></select></label>
+<p id="note" class="muted note"></p>
+<div id="comparison" class="scroll"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Было</th><th scope="col">Стало</th><th scope="col">Разница</th></tr></thead><tbody id="metrics"></tbody></table></div>
+</section>
+<section id="map-panel" hidden>
+<h2>На карте</h2>
+<p id="map-caption" class="muted note"></p>
+<div id="map-controls" role="group" aria-label="Режим сравнения">
+<button type="button" value="before" aria-pressed="false"></button>
+<button type="button" value="after" aria-pressed="false"></button>
+<button type="button" value="both" aria-pressed="true"></button>
+</div>
+<svg id="scenario-map" viewBox="0 0 720 410" role="group" aria-label="Карта исходного состояния и выбранного сценария"></svg>
+<ul id="map-legend" class="map-legend" aria-label="Условные обозначения"></ul>
+<p id="map-detail" class="muted note" aria-live="polite"></p>
+</section>
+<p class="muted"><span id="date"></span> <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p><noscript>Для переключения города и сценария включите JavaScript.</noscript>
+</main>
+<script id="summary" type="application/json">{}</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('summary').textContent);
+const el=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+const cellFmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2,useGrouping:false});
+const n=(x,unit)=>typeof x==='number'?cellFmt.format(x)+(unit?' '+unit:''):'нет данных';
+const sign=(x,unit)=>typeof x==='number'?(x>0?'+':'')+n(x,unit):'нет данных';
+function add(parent,tag,text){const node=document.createElement(tag);node.textContent=text;parent.append(node);return node}
+function select(select,items){select.replaceChildren();items.forEach((v,i)=>{add(select,'option',v).value=i});if(items.length)select.value='0'}
+/* SITE_MAP */
+function scenario(){
+ const selected=data.cities[Number(el('city').value)];
+ const opt=selected.options[Number(el('scenario').value)];
+ el('metrics').replaceChildren();el('comparison').hidden=!opt;
+ el('note').textContent=opt?opt.note:'Для проверенных данных не нашлось обоснованного варианта.';
+ for(const m of opt?.rows??[]){const tr=add(el('metrics'),'tr','');for(const v of [m.label,n(m.before,m.unit),n(m.after,m.unit),sign(m.delta,m.unit)])add(tr,'td',v)}
+ renderMap(selected,opt);
+}
+function city(){
+ const c=data.cities[Number(el('city').value)], b=c.cohort;
+ el('threshold').textContent='Порог '+fmt.format(data.minutes)+' мин для каждого из двух пеших путей: от прибытия до ориентира и от ориентира до питания.';
+ el('baseline').replaceChildren();
+ for(const [label,value] of [['В пределах обоих порогов',b.good],['Есть разрыв',b.gap],['Не оценено',b.unknown]]){
+  const p=add(el('baseline'),'p','');add(p,'strong',n(value));add(p,'span',label);
+ }
+ el('scenario-label').hidden=!c.options.length;
+ select(el('scenario'),c.options.map(s=>s.title));scenario();
+}
+el('date').textContent='Снимок OpenStreetMap: '+data.snapshot.slice(0,10)+'. Это расчёт модели, не наблюдение эффекта.';
+select(el('city'),data.cities.map(c=>c.name));el('city').addEventListener('change',city);el('scenario').addEventListener('change',scenario);city();
+</script>
+</html>

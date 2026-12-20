@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Типовая поездка · ВКР</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5ef;color:#172d24;font:15px/1.5 system-ui,sans-serif}
+.controls,section{min-width:0}main{width:min(810px,100%);margin:auto;padding:clamp(16px,5vw,44px)}
+h1{font-size:clamp(1.7rem,5vw,2.7rem);margin:.1em 0;line-height:1.13}
+section{margin:1rem 0;padding:clamp(12px,3vw,24px);background:white;border:1px solid #d5dfd9;border-radius:16px}
+h2{font-size:1.2rem;margin:0 0 .4rem}.muted{color:#40584b}
+label{display:grid;min-width:0;font-weight:650;gap:.22rem}
+select{font:inherit;min-width:0;width:100%;margin-bottom:.55rem;padding:.45rem;background:white;border:1px solid #768e7f;border-radius:8px;color:inherit}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.5rem}
+table{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;border-top:1px solid #e1e9e3;padding:.45rem .25rem;overflow-wrap:anywhere}
+th{width:36%}td{width:32%}
+svg{display:block;width:100%;height:auto;background:#edf2ed;border:1px solid #ccd9d1;border-radius:12px}
+svg path{fill:none;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+svg .border{stroke:#a8baad;stroke-dasharray:3 4}
+svg .old{stroke:#424e46;stroke-width:2.4;stroke-dasharray:4 4}svg .new{stroke:#116bb4;stroke-width:4.7}svg .incident{stroke:#bc3f27;stroke-width:6.5;stroke-dasharray:3 2}
+svg circle{stroke:white;stroke-width:1.2;vector-effect:non-scaling-stroke}a{color:#14563f}
+</style>
+<main><h1>Типовая поездка</h1><p id="profile" class="muted"></p>
+<div class="controls"><label>Город<select id="city"></select></label><label>Пакет<select id="package"></select></label>
+<label>Условие<select id="state"><option value="normal">Обычная сеть</option><option value="incident">Модельный отказ участка</option></select></label></div>
+<section><h2>Что изменится</h2><p id="action"></p><table><thead><tr><th scope="col">Показатель</th><th scope="col">Было</th><th scope="col">Пакет</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="control" class="muted"></p></section>
+<section><h2>На карте</h2><p id="nodes" class="muted"></p><svg id="map" viewBox="0 0 640 360" role="img" aria-label="Исходный и предлагаемый маршрут"></svg><p id="legend" class="muted"></p></section>
+<p id="source" class="muted"></p><p class="muted">Расчёт на модели, не проверка фактического сервиса или разрешённости меры. © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
+<noscript>Для сравнения включите JavaScript.</noscript></main>
+<script id="trip-data" type="application/json">{}</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('trip-data').textContent), e=id=>document.getElementById(id);
+const svg=e('map'), sn='http://www.w3.org/2000/svg';
+const status={dated_slot_booking_required:'Расчётный слот; запись обязательна и не подтверждена',fits_dated_source_with_other_reported_hours:'Укладывается по загруженным часам и тегам',fits_reported_osm_hours:'Укладывается по тегам OSM',structural_only_unknown_hours:'Укладывается по сети, часы неизвестны',exceeds_budget_even_without_waits:'Дольше лимита даже без ожидания',does_not_fit_reported_schedule:'Не укладывается по тегам времени',insufficient_inputs:'Недостаточно данных',fixed_route_interrupted:'Исходный путь затронут',no_path:'Нет пути в модели'};
+const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1,useGrouping:false});
+const min=t=>typeof t==='number'?fmt.format(t/60)+' мин':'нет данных';
+function add(p,tag,value){let b=document.createElement(tag);b.textContent=value;p.append(b);return b}
+function option(p,id,title){let o=add(p,'option',title);o.value=id}
+function shape(tag,attrib,label){const n=document.createElementNS(sn,tag);for(const [k,v] of Object.entries(attrib))n.setAttribute(k,v);if(label){const t=document.createElementNS(sn,'title');t.textContent=label;n.append(t)}svg.append(n);return n}
+function drawing(a,b,city,mode){
+ svg.replaceChildren();
+ const before=a.lines.filter(x=>x.length>1),after=b.lines.filter(x=>x.length>1);
+ const outlines=city.boundary.type==='Polygon'?city.boundary.coordinates:city.boundary.coordinates.flat();
+ const incident=mode==='incident'&&city.incident?[city.incident]:[];
+ const focus=[...before.flat(),...after.flat(),...city.anchors.map(x=>x.xy),...incident.flat()];
+ if(!focus.length)focus.push(...outlines.flat());
+ if(!focus.length){svg.style.display='none';e('legend').textContent='Геометрия не рассчитана.';return}
+ svg.style.display='';
+ let lo=180,hi=-180,bot=90,top=-90;
+ for(const p of focus){lo=Math.min(lo,p[0]);hi=Math.max(hi,p[0]);bot=Math.min(bot,p[1]);top=Math.max(top,p[1])}
+ const cos=Math.max(.15,Math.cos((bot+top)*Math.PI/360));
+ const scale=Math.min(540/Math.max(.001,(hi-lo)*cos),280/Math.max(.001,top-bot));
+ const xy=p=>[320+(p[0]-(hi+lo)/2)*scale*cos,180+((top+bot)/2-p[1])*scale];
+ function draw(arr,style){for(const line of arr){shape('path',{class:style,d:line.map((p,i)=>(i?'L':'M')+xy(p).map(v=>v.toFixed(1)).join(' ')).join('')})}}
+ draw(outlines,'border');draw(after,'new');draw(before,'old');draw(incident,'incident');
+ for(const p of [...city.anchors,...(b.meal?[b.meal]:[])]){if(!p.xy)continue;const [x,y]=xy(p.xy);shape('circle',{cx:x,cy:y,r:6,fill:p.conditional?'#a46225':'#235c48'},p.name)}
+ e('legend').textContent='Серый пунктир: исходная поездка. Синий: пакет.'+(incident.length?' Красный: участок, исключённый в модели.':' Если пути совпадают, линии накладываются.');
+}
+function draw(){
+ const city=data.cities[Number(e('city').value)], id=e('package').value, mode=e('state').value;
+ const a=city.cases.S0[mode], b=city.cases[id][mode], c=city.cases.simple_adaptive_control[mode], card=city.packages[id];
+ e('profile').textContent='Модельная суббота, '+String(Math.floor(city.profile.start_min/60)).padStart(2,'0')+':00; '+city.profile.limit_min+' мин на визит, питание и возврат.';
+ e('action').textContent=card.applicability===false?'Для этого пакета нет основания в расчёте.':(card.actions??card.conditions??[]).join('. ');
+ e('nodes').textContent=city.anchors.map(x=>x.name).join(' → ')+(city.anchors.length?' → возврат':'');
+ e('rows').replaceChildren(); for(const row of [['Выполнимость',status[a.status],status[b.status]],['Вся поездка',min(a.total_seconds),min(b.total_seconds)],['Ходьба',min(a.walk_seconds),min(b.walk_seconds)],['Питание',a.meal?.name??'нет данных',b.meal?.name??'нет данных']]){
+  const tr=add(e('rows'),'tr','');const h=add(tr,'th',row[0]);h.scope='row';add(tr,'td',row[1]);add(tr,'td',row[2]);
+ }
+ if(card.site)e('action').textContent+=' Кандидат: '+card.site.name+'.';
+ if(b.uses_hypothetical_service)e('action').textContent+=' Услуга в расчёте условная.';
+ if(b.booking_required_not_booked)e('action').textContent+=' Наличие записи не проверялось.';
+ if(b.operating_window_unknown&&b.booking_required_not_booked)e('action').textContent+=' Часы части объектов неизвестны.';
+ e('control').textContent=mode==='incident'?'Контроль: простая перестройка маршрута без новой меры. '+status[c.status]+'. '+min(c.total_seconds)+'. Отказ участка не является наблюдаемым закрытием.':'Часы из OSM не подтверждают фактический режим работы.';
+ e('source').textContent='Снимок OSM: '+city.source_date;
+ drawing(a,b,city,mode);
+}
+function setCity(){const city=data.cities[Number(e('city').value)];e('package').replaceChildren();for(const id of ['S1','S2','S3'])option(e('package'),id,city.packages[id].title);draw()}
+for(const [i,c] of data.cities.entries())option(e('city'),i,c.city);
+e('city').addEventListener('change',setCity);e('package').addEventListener('change',draw);e('state').addEventListener('change',draw);setCity();
+</script></html>

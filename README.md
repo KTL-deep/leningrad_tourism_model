@@ -11,15 +11,20 @@
 
 ## Региональная апробация и пакеты мер
 
-[Условия готовности для ВКР](docs/vkr_readiness_plan.md) · [Прогон всей когорты](docs/regional_workflow.md) · [Пакеты мер и диагностика](docs/city_portfolios.md) · [Архив и проверка наблюдений](docs/archival_replay.md) · [Импорт расписания GTFS](docs/gtfs_regional.md).
+[Строгий аудит соответствия теме](docs/vkr_scope_audit_20261220.md) · [План разработки и приёмка ВКР](docs/vkr_readiness_plan.md) · [Прогон всей когорты](docs/regional_workflow.md) · [Пакеты мер и диагностика](docs/city_portfolios.md) · [Архив и проверка наблюдений](docs/archival_replay.md) · [Импорт расписания GTFS](docs/gtfs_regional.md).
 
-Из корня проекта в среде с установленными `autonomous/requirements-autonomous.txt`:
+Из корня проекта в Python 3.12:
 
 ```bash
-python autonomous/regional_workflow.py --out data/run-regional --cache data/osm-cache --portfolio-runner autonomous/city_portfolios.py --regional-runner autonomous/regional_road_network.py
+python -m pip install -r autonomous/requirements-autonomous.txt
+python autonomous/regional_workflow.py --build-site --out runs/analysis --cache osm_cache
 ```
 
-Команда рассчитывает проверяемую когорту из шести городов, связывает наблюдаемые ограничения с модельными пакетами мер и строит слой физической дорожной связности. Дорожная матрица не является навигатором, временем поездки или расписанием. Сценарий питания условный: не доказывает наличие места, права или спроса. Неизвестные расписания и наблюдения не заменяются нулём. Для расчёта одного города укажите `--city "Выборг"` и не включайте региональный модуль.
+Команда сама берёт снимок OpenStreetMap у Geofabrik, проверяет его и рассчитывает шесть городов. Для подвыборки повторите `--city "Выборг" --city "Тихвин"`. Папка `runs/` должна существовать, а `runs/analysis` нет. Откройте **`runs/analysis/site/index.html`**: город, сценарий, было/стало/изменение и карта выбранного сценария. **`runs/analysis/review/`** содержит отдельный проверочный отчёт с картами; `run-manifest.json` хранит происхождение и контрольные суммы. Сборка не публикует и не изменяет существующий Sites.
+
+Расчёт использует исходные геоданные и сетевые алгоритмы без ИИ, поиска сайтов и документов. Дорожная матрица не является навигатором, временем поездки или расписанием. Сценарий питания условный: не доказывает наличие места, права или спроса. [Архив и сравнение с опубликованной сборкой](docs/regional_workflow.md#сборка-сайта-и-сверка).
+
+Для проверки типовой поездки и пакетов мер замените `--build-site` на `--develop`, затем откройте `development/index.html` в папке прогона. [Протокол реализации ВКР](docs/vkr_implementation_runbook.md) описывает профиль, пакеты, контроль и независимую проверку.
 
 ## Быстрый старт: автономный режим V3
 
