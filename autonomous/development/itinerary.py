@@ -104,7 +104,10 @@ def best_trip(graph, start, stop, meals, profile=Profile(), *, closed=None, rout
         return {"status": "no_path", "reason": "attraction_to_food_or_food_to_return", "legs": []}
     fit = [row for row in schedule_options if row[0] <= end_time]
     if fit:
-        finish, hours_unknown, _, meal, walking, timing, food_status = min(fit, key=lambda a: (a[1], a[0], a[2]))
+        def operating_risk(option):
+            requires_booking = "dated_slot_booking_required" in (status_stop,option[-1])
+            return (int(option[1])+int(requires_booking),option[0],option[2])
+        finish, hours_unknown, _, meal, walking, timing, food_status = min(fit, key=operating_risk)
         status = ("dated_slot_booking_required" if "dated_slot_booking_required" in (status_stop,food_status)
                   else "structural_only_unknown_hours" if hours_unknown
                   else "fits_dated_source_with_other_reported_hours" if "dated_source_window" in (status_stop,food_status)

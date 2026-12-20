@@ -97,12 +97,18 @@ def baseline(c, speed_m_s, limits=(180,240,300)):
         n, b = network + dwell <= limit*60, direct + dwell <= limit*60
         cases.append({"budget_min":limit,"graph_fits_without_wait_or_hours":n,
                       "straight_line_fits_without_wait_or_hours":b,"structural_optimism":b and not n})
+    sensitivity=[]
+    for speed in sorted({1.0, speed_m_s, 1.5}):
+        seconds=sum(dist["each_metres"])/speed+dwell
+        sensitivity.append({"walking_speed_m_s":speed,"graph_minutes_with_dwell":round(seconds/60,2),
+                            "fits_budgets_min":[limit for limit in limits if seconds<=limit*60]})
     return {"status":"compared_fixed_released_stops_structural_only",
             "walking_speed_m_s":speed_m_s,"first_leg_seconds":round(dist["each_metres"][0]/speed_m_s,3),
             "graph_metres":round(sum(dist["each_metres"]),1),"straight_line_metres":round(sum(dist["direct_metres"]),1),
             "graph_minutes_with_dwell":round((network+dwell)/60,2),
             "straight_line_minutes_with_dwell":round((direct+dwell)/60,2),
-            "graph_extra_minutes":round((network-direct)/60,2),"cases":cases}
+            "graph_extra_minutes":round((network-direct)/60,2),"cases":cases,
+            "fixed_stops_speed_sensitivity":sensitivity}
 
 
 def interval_minute(v):

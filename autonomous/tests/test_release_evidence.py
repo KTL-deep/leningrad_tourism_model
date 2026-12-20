@@ -35,6 +35,10 @@ class ReleaseEvidenceTest(unittest.TestCase):
         b=baseline(self.city,1.25,(120,300))
         self.assertGreater(b["graph_minutes_with_dwell"],b["straight_line_minutes_with_dwell"])
         self.assertTrue(b["cases"][0]["structural_optimism"])
+        s=b["fixed_stops_speed_sensitivity"]
+        self.assertEqual([x["walking_speed_m_s"] for x in s],[1.0,1.25,1.5])
+        self.assertEqual(s[1]["graph_minutes_with_dwell"],b["graph_minutes_with_dwell"])
+        self.assertGreater(s[0]["graph_minutes_with_dwell"],s[2]["graph_minutes_with_dwell"])
 
     def test_booking_not_confirmed_and_mismatched_address_not_promoted(self):
         b=baseline(self.city,1.25)

@@ -38,6 +38,13 @@ def as_md(d):
         b=row["straight_line_comparison"]
         optimism=", ".join(str(x["budget_min"]) for x in b.get("cases",[]) if x["structural_optimism"]) or "—"
         lines.append(f"| {row['city']} | {b.get('straight_line_minutes_with_dwell','—')} | {b.get('graph_minutes_with_dwell','—')} | {optimism} |")
+    lines += ["", "### Чувствительность ко времени ходьбы", "",
+              "Те же маршруты и остановки; меняется лишь скорость, без повторного отбора объектов. Значения 1,00 и 1,50 м/с — тестовые границы, не нормативы.", "",
+              "| Город | 1,00 м/с, мин | 1,25 м/с, мин | 1,50 м/с, мин |", "| --- | ---: | ---: | ---: |"]
+    for row in d["cities"]:
+        q={s["walking_speed_m_s"]:s["graph_minutes_with_dwell"] for s in
+           row["straight_line_comparison"].get("fixed_stops_speed_sensitivity",[])}
+        lines.append(f"| {row['city']} | {q.get(1,'—')} | {q.get(1.25,'—')} | {q.get(1.5,'—')} |")
     lines += ["","## Что известно независимо от OSM",""]
     for row in d["cities"]:
         e=row["published_source_check"]
@@ -54,9 +61,21 @@ def as_md(d):
         lines += ["Сравнение совместных пакетов с одиночным ранжированием не запущено на данных: в этом прогоне не переданы исходные файлы портфелей. Оно не заменяется пикселями или сводкой сайта.",""]
     else:
         lines += ["## Контроль сочетаний при равном числе точек","",
-                  "Сравниваются одинаковые наборы возможных площадок и одинаковое число точек, не равный финансовый бюджет.",""]
+                  "Сравниваются одинаковые наборы возможных площадок и одинаковое число точек, не равный финансовый бюджет. Показаны приросты для записей ориентиров, не для завершённых поездок.","",
+                  "| Город | Точек | Оба условия: совместно / по одному | Питание: совместно / по одному |",
+                  "| --- | ---: | ---: | ---: |"]
+        empty=[]
         for c in d["portfolio_controls"]:
-            lines.append(f"- {c['result']['city']}: {len(c['result']['packages'])} сопоставимых пакетов.")
+            city=c["result"]["city"]
+            if not c["result"]["packages"]:
+                empty.append(city)
+            for package in c["result"]["packages"]:
+                a,b=package["joint"],package["independent_ranking"]
+                lines.append(f"| {city} | {package['same_number_of_sites']} | "
+                             f"{a['both_within_delta']} / {b['both_within_delta']} | "
+                             f"{a['food_within_delta']} / {b['food_within_delta']} |")
+        if empty:
+            lines += ["", "Без расчётного пакета питания: " + ", ".join(empty) + "."]
     return chr(10).join(lines)+chr(10)
 
 
@@ -93,14 +112,16 @@ def main():
             stage.mkdir()
             regional.emit(stage/"evidence.json", result)
             supplied=regional.read(a.measure_findings)[0] if a.measure_findings else None
-            regional.emit(stage/"measure-status.json", review(result,supplied))
+            measure_status=review(result,supplied)
+            regional.emit(stage/"measure-status.json", measure_status)
             (stage/"evidence.md").write_text(as_md(result),encoding="utf-8")
             need(not a.out.exists() and not a.out.is_symlink(),"Evidence destination changed")
             stage.rename(a.out)
     except (OSError,ValueError,TypeError,KeyError) as err:
         p.exit(2,f"Evidence audit rejected: {err}\n")
     print(regional.canon({"cities":[x["city"] for x in result["cities"]],
-                          "report_sha256":result["report_sha256"],"field_validation":"not_supplied"}).decode())
+                          "report_sha256":result["report_sha256"],
+                          "independent_measure_records":measure_status["records_supplied"]}).decode())
 
 
 if __name__=="__main__":

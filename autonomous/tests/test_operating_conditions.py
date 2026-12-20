@@ -38,3 +38,16 @@ class OperatingTest(unittest.TestCase):
         self.assertEqual(p["waiting_seconds"],1900)
         self.assertTrue(p["booking_required_not_booked"])
         self.assertTrue(p["operating_window_unknown"])
+
+    def test_select_unblocked_known_option_over_faster_required_booking(self):
+        g=nx.MultiDiGraph()
+        for i in range(4):g.add_node(i,coordinate=(28+i/10,60))
+        for a,b,sec in [(0,1,100),(1,2,100),(2,0,100),(1,3,200),(3,0,200)]:
+            g.add_edge(a,b,key=1,travel_time_s=sec)
+        stop={"id":"node/23","node":1,"hours":"Sa 10:00-17:00"}
+        booked={"id":"node/24","node":2,"dated_conditions":{
+            "windows":[(600,1020)],"session_starts":None,"booking_required":True}}
+        ordinary={"id":"node/25","node":3,"hours":"Sa 10:00-16:00"}
+        p=best_trip(g,{"node":0},stop,[booked,ordinary])
+        self.assertEqual(p["meal"]["id"],"node/25")
+        self.assertFalse(p["booking_required_not_booked"])
