@@ -50,10 +50,11 @@ def compare(old, new):
     prior, current = cities(old), cities(new)
     old_packages, new_packages = packages(old), packages(new)
     changed = {}
-    for city in prior.keys() | current.keys():
+    for city in sorted(prior.keys() | current.keys()):
         a, b = prior.get(city, {}), current.get(city, {})
         changes = {key: {"site": a.get(key), "new": b.get(key)}
-                   for key in ("cohort", "individual_scenarios", "pairs_sampled") if a.get(key) != b.get(key)}
+                   for key in ("cohort", "individual_scenarios", "pairs_sampled", "boundary_id", "network_sha256")
+                   if a.get(key) != b.get(key)}
         if old_packages.get(city) != new_packages.get(city):
             changes["package_coverage"] = {"site": old_packages.get(city), "new": new_packages.get(city)}
         if changes:

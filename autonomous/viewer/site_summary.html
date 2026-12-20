@@ -10,9 +10,11 @@ main{width:min(760px,100%);margin:auto;padding:clamp(16px,5vw,48px)}
 h1{font-size:clamp(1.7rem,5vw,2.7rem);margin:.1em 0 .4em;line-height:1.15}
 h2{font-size:1.22rem;margin:0 0 .6rem}section{margin:1rem 0;padding:clamp(12px,3vw,24px);background:#fff;border:1px solid #d5dfd9;border-radius:16px}
 label{display:grid;gap:.3rem;font-weight:650}select{font:inherit;padding:.45rem;width:100%;margin-bottom:.55rem;border:1px solid #84968d;border-radius:8px;background:#fff;color:inherit}
-.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.5rem}.metrics p{margin:0;padding:.55rem;background:#edf3ed;border-radius:8px}.metrics strong{display:block;font-size:1.35rem}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}.metrics p{margin:0;padding:.55rem;background:#edf3ed;border-radius:8px}.metrics strong{display:block;font-size:1.35rem}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:right;border-top:1px solid #dce5df;padding:.45rem .3rem}th:first-child,td:first-child{text-align:left}
-.muted{color:#42584d;font-size:.88rem}.note{margin:.5rem 0}.scroll{overflow-x:auto}
+a{color:#14604a}.muted{color:#42584d;font-size:.88rem}.note{margin:.5rem 0}.scroll{overflow-x:auto}
+th:not(:first-child),td:not(:first-child){white-space:nowrap}
+@media(max-width:520px){table{font-size:.875rem}th,td{padding:.4rem .22rem}.metrics p{font-size:.83rem;padding:.45rem;overflow-wrap:anywhere}}
 </style>
 <main>
 <h1>Туристические сценарии</h1>
@@ -24,7 +26,7 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,t
 <p id="note" class="muted note"></p>
 <div id="comparison" class="scroll"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Было</th><th scope="col">Стало</th><th scope="col">Изменение</th></tr></thead><tbody id="metrics"></tbody></table></div>
 </section>
-<p id="date" class="muted"></p><noscript>Для переключения города и сценария включите JavaScript.</noscript>
+<p class="muted"><span id="date"></span> <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p><noscript>Для переключения города и сценария включите JavaScript.</noscript>
 </main>
 <script id="summary" type="application/json">{}</script>
 <script>
