@@ -11,7 +11,7 @@
 
 ## Региональная апробация и пакеты мер
 
-[Условия готовности для ВКР](docs/vkr_readiness_plan.md) · [Прогон всей когорты](docs/regional_workflow.md) · [Пакеты мер и диагностика](docs/city_portfolios.md) · [Архив и проверка наблюдений](docs/archival_replay.md) · [Импорт расписания GTFS](docs/gtfs_regional.md).
+[Строгий аудит соответствия теме](docs/vkr_scope_audit_20261220.md) · [План разработки и приёмка ВКР](docs/vkr_readiness_plan.md) · [Прогон всей когорты](docs/regional_workflow.md) · [Пакеты мер и диагностика](docs/city_portfolios.md) · [Архив и проверка наблюдений](docs/archival_replay.md) · [Импорт расписания GTFS](docs/gtfs_regional.md).
 
 Из корня проекта в Python 3.12:
 
