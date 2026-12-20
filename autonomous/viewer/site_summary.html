@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Туристические сценарии</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f1;color:#182722;font:16px/1.5 system-ui,sans-serif}
+main{width:min(760px,100%);margin:auto;padding:clamp(16px,5vw,48px)}
+h1{font-size:clamp(1.7rem,5vw,2.7rem);margin:.1em 0 .4em;line-height:1.15}
+h2{font-size:1.22rem;margin:0 0 .6rem}section{margin:1rem 0;padding:clamp(12px,3vw,24px);background:#fff;border:1px solid #d5dfd9;border-radius:16px}
+label{display:grid;gap:.3rem;font-weight:650}select{font:inherit;padding:.45rem;width:100%;margin-bottom:.55rem;border:1px solid #84968d;border-radius:8px;background:#fff;color:inherit}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.5rem}.metrics p{margin:0;padding:.55rem;background:#edf3ed;border-radius:8px}.metrics strong{display:block;font-size:1.35rem}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:right;border-top:1px solid #dce5df;padding:.45rem .3rem}th:first-child,td:first-child{text-align:left}
+.muted{color:#42584d;font-size:.88rem}.note{margin:.5rem 0}.scroll{overflow-x:auto}
+</style>
+<main>
+<h1>Туристические сценарии</h1>
+<label>Город<select id="city"></select></label>
+<section><h2>Сейчас</h2><p id="threshold" class="muted note"></p><div id="baseline" class="metrics"></div></section>
+<section>
+<h2>Что изменится</h2>
+<label id="scenario-label">Сценарий<select id="scenario"></select></label>
+<p id="note" class="muted note"></p>
+<div id="comparison" class="scroll"><table><thead><tr><th scope="col">Показатель</th><th scope="col">Было</th><th scope="col">Стало</th><th scope="col">Изменение</th></tr></thead><tbody id="metrics"></tbody></table></div>
+</section>
+<p id="date" class="muted"></p><noscript>Для переключения города и сценария включите JavaScript.</noscript>
+</main>
+<script id="summary" type="application/json">{}</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('summary').textContent);
+const el=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+const n=(x,unit)=>typeof x==='number'?fmt.format(x)+(unit?' '+unit:''):'нет данных';
+const sign=(x,unit)=>typeof x==='number'?(x>0?'+':'')+n(x,unit):'нет данных';
+function add(parent,tag,text){const node=document.createElement(tag);node.textContent=text;parent.append(node);return node}
+function select(select,items){select.replaceChildren();items.forEach((v,i)=>{add(select,'option',v).value=i});if(items.length)select.value='0'}
+function scenario(){
+ const opt=data.cities[Number(el('city').value)].options[Number(el('scenario').value)];
+ el('metrics').replaceChildren();el('comparison').hidden=!opt;
+ el('note').textContent=opt?opt.note:'Для проверенных данных не нашлось обоснованного варианта.';
+ for(const m of opt?.rows??[]){const tr=add(el('metrics'),'tr','');for(const v of [m.label,n(m.before,m.unit),n(m.after,m.unit),sign(m.delta,m.unit)])add(tr,'td',v)}
+}
+function city(){
+ const c=data.cities[Number(el('city').value)], b=c.cohort;
+ el('threshold').textContent='Порог '+fmt.format(data.minutes)+' мин для каждого из двух пеших путей: от прибытия до ориентира и от ориентира до питания.';
+ el('baseline').replaceChildren();
+ for(const [label,value] of [['В пределах обоих порогов',b.good],['Есть разрыв',b.gap],['Недостаточно данных',b.unknown]]){
+  const p=add(el('baseline'),'p','');add(p,'strong',n(value));add(p,'span',label);
+ }
+ el('scenario-label').hidden=!c.options.length;
+ select(el('scenario'),c.options.map(s=>s.title));scenario();
+}
+el('date').textContent='Снимок OpenStreetMap: '+data.snapshot.slice(0,10)+'. Это расчёт модели, не наблюдение эффекта.';
+select(el('city'),data.cities.map(c=>c.name));el('city').addEventListener('change',city);el('scenario').addEventListener('change',scenario);city();
+</script>
+</html>
