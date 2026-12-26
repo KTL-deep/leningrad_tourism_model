@@ -148,16 +148,23 @@ def replay(zpath, out, summary_reference=None):
             "source_city_reports":[r["sha256"] for r in meta],"reference_comparison":diffs,
             "private_sites_v6":REFERENCE["private_sites_v6_status"],"field_observations":"not_supplied"}
     deliver(inputs,out/"decision",report["mode"])
+    from development.blind_field import load_reference, write_plan
+    write_plan(load_reference(zpath),out/"field-protocol")
     save(out/"replay-manifest.json",report)
     return 0 if all(d.get("all_payload_fields_equal") and d.get("template_and_scripts_equal") for d in diffs.values()) else 2
 
-def process_calculated_run(src,out):
+def process_calculated_run(src,out,cache=None,graph_pbf=None):
     """Use only digest-bound inputs of an independent full calculation; never certify fresh PBF here."""
     from regional_workflow import proof
     from development_workflow import verify_manifest, checked, digest
     src=src.resolve(strict=True)
     m=verify_manifest(src)
     require(not any(r.get("status")=="not_calculated" for r in m["cities"]), "Incomplete city cohort")
+    require((cache is None)==(graph_pbf is None),"Supply both --cache and --graph-pbf to rebuild physical graphs")
+    if graph_pbf is not None:
+        from development_workflow import runner
+        require(proof(graph_pbf)=={k:m["common"]["pbf"][k] for k in ("sha256","size")},"Physical PBF differs from frozen run")
+        require(runner.implementation_fingerprint()[0]==m["common"]["methodology"]["code_sha256"],"Graph method differs from frozen city")
     dev=src/"development"
     dm=json.loads((dev/"development-manifest.json").read_bytes())
     require(dm["run_id"]==digest({k:v for k,v in dm.items() if k!="run_id"})[:32] and dm["base_run_id"]==m["run_id"]
@@ -171,28 +178,37 @@ def process_calculated_run(src,out):
         require(t["source_report_sha256"]==row["source_report_sha256"] and t["source_pbf_sha256"]==m["common"]["pbf"]["sha256"],"Trip source differs")
         inputs.append((c,p,t))
     road=checked(src,m,"regional-road-network.json") if "regional-road-network.json" in m["artifacts"] else None
-    deliver(inputs,out,"decision_export_from_verified_calculation",road)
+    deliver(inputs,out,"decision_export_from_verified_calculation",road,cache=cache,pbf=graph_pbf)
     return 0
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
-    group.add_argument("--evidence-zip",type=Path);group.add_argument("--pbf",type=Path);group.add_argument("--calculated-run",type=Path)
+    group.add_argument("--evidence-zip",type=Path);group.add_argument("--pbf",type=Path);group.add_argument("--latest",action="store_true");group.add_argument("--calculated-run",type=Path)
     p.add_argument("--out",type=Path,required=True);p.add_argument("--summary-reference",type=Path)
-    p.add_argument("--as-of");p.add_argument("--sha256");p.add_argument("--cache",type=Path)
+    p.add_argument("--graph-pbf",type=Path,help="Exact PBF for postprocessing an existing calculation and its cache");p.add_argument("--as-of");p.add_argument("--sha256");p.add_argument("--cache",type=Path)
     p.add_argument("--city",action="append",choices=CITIES)
     a=p.parse_args(argv)
     try:
+        require(a.graph_pbf is None or a.calculated_run is not None,"--graph-pbf is only for verified postprocessing")
+        if a.latest:
+            require(not (a.as_of or a.sha256 or a.summary_reference),"The latest run must not claim historical equality")
+            target_cache=a.cache or Path("data/cache/direct-pbf")
+            code=regional_main(["--develop","--out",str(a.out),"--cache",str(target_cache),
+                *[v for c in (a.city or []) for v in ("--city",c)]])
+            if code:return code
+            h=json.loads((a.out/"provider.json").read_bytes())["sha256"]
+            return process_calculated_run(a.out,a.out/"decision",target_cache,target_cache/"provider"/("northwestern-fed-district.osm.pbf."+h))
         if a.calculated_run:
-            require(not (a.as_of or a.sha256 or a.cache or a.city or a.summary_reference),"Select inputs from the calculation manifest")
-            return process_calculated_run(a.calculated_run,a.out)
+            require(not (a.as_of or a.sha256 or a.city or a.summary_reference),"Select inputs from the calculation manifest")
+            return process_calculated_run(a.calculated_run,a.out,a.cache,a.graph_pbf)
         if a.evidence_zip:
             require(not (a.as_of or a.sha256 or a.cache or a.city), "Archive output has a fixed input and cohort")
             return replay(a.evidence_zip,a.out,a.summary_reference)
         require(a.as_of and a.sha256 and a.cache and not a.summary_reference, "Use --sha256, --as-of and --cache with --pbf")
         code = regional_main(["--develop","--out",str(a.out),"--cache",str(a.cache),"--pbf",str(a.pbf),
             "--archive-as-of",a.as_of,"--archive-sha256",a.sha256,*[v for c in (a.city or []) for v in ("--city",c)]])
-        return code if code else process_calculated_run(a.out,a.out/"decision")
+        return code if code else process_calculated_run(a.out,a.out/"decision",a.cache,a.pbf)
     except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as error:
         print("Rejected:",error,file=sys.stderr);return 2
 

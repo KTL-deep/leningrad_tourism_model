@@ -4,16 +4,24 @@ permissions:
   contents: read
 jobs:
   tests:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            lock: release/requirements-cp312-linux.lock
+          - os: windows-2022
+            lock: release/requirements-cp312-windows.lock
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --only-binary=:all: --require-hashes -r release/requirements-cp312-linux.lock
+      - run: python -m pip install --only-binary=:all: --require-hashes -r ${{ matrix.lock }}
       - run: python -B -m pytest -q -rs autonomous --junitxml=tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: thesis-tests
+          name: thesis-tests-${{ matrix.os }}
           path: tests.xml

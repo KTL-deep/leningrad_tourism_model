@@ -74,4 +74,31 @@ def test_real_six_city_reference_to_decision_screen(tmp_path):
     s=next(v for v in lp["scenario_cards"] if v["id"]=="S2")
     assert (s["both_before"],s["both_after"],s["arrival_delta"],s["uses_site"])==(49,66,0,False)
     assert lp["hypothetical_session"]["confirmed"] is False and lp["hypothetical_session"]["total_seconds"] is None
+    for cid in wf.CITY_IDS.values():
+        sample=json.loads((out/"decision/nodes"/cid/"sample-trips.json").read_bytes())
+        assert len(sample["selected_ids"])==24 and sample["summary"]["models"]["S0"]["status_counts"]=={"not_computed":24}
+    assert (out/"field-protocol"/"observer").is_dir()
     assert len(thesis.payload((out/"decision/index.html").read_text(encoding="utf-8"),"decision-data"))==6
+
+def test_five_cities_survive_but_do_not_create_full_region(tmp_path):
+    from test_compare_city_runs import fixture
+    cities=list(wf.CITIES); results={}
+    for i,city in enumerate(cities[:-1],1):
+        v=fixture(city,i);v["cache_identity"]=str(i)*64;v["source_run_id"]=v["cache_identity"][:32]
+        v["methodology"].update(id="synthetic",classifier="test",surrounding_m=5000)
+        for r in ("pbf","network","poi"):v["sources"][r]["size"]=1
+        results[city]=(v,wf.canon(v))
+    out=tmp_path/"five"
+    with patch.object(wf,"run_fresh",return_value=(results,{cities[-1]:{"reason":"fixture missing","error_kind":"OSError"}},None)):
+        assert wf.main(["--develop","--out",str(out)])==2
+    state=json.loads((out/"run-status.json").read_bytes());manifest=json.loads((out/"run-manifest.json").read_bytes())
+    assert state["state"]=="partial" and not state["publishable"] and [r["city"] for r in state["missing"]]==[cities[-1]]
+    assert len(list(out.glob("city-*.json")))==5 and manifest["phase_status"]["regional_road_network"]=="blocked_incomplete_cohort"
+    assert not (out/"regional-road-network.json").exists() and not (out/"development").exists()
+
+def test_attachment_sensitivity_keeps_denominator_and_direct_distinction():
+    from development.decision_context import attach_sensitivity
+    def r(att,off):
+        return dict(role="attraction",attached=True,attachment=att,offset_m=off,arrival_axis="within",food_axis="within")
+    values=attach_sensitivity([r("mapped_network_node",0),r("conditional_nearby_node",0),r("conditional_nearby_node",28)])
+    assert [v["both_within"] for v in values]==[3,3,2,1] and [v["denominator"] for v in values]==[3]*4

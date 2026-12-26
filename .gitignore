@@ -111,3 +111,6 @@ powershell.cmd
 !autonomous/requirements-autonomous.txt
 !docs/vyborg_autonomous_result.md
 /autonomous/generated/
+
+# Local-only portable tools for Windows testing
+/.vkr-bootstrap/

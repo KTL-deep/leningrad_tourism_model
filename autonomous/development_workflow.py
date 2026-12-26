@@ -361,7 +361,7 @@ def build(root, cache, pbf, out, selection=None, operating=None):
         require(all(regional.proof(path)["sha256"]==fingerprint[key] for key,path in sources.items()),
                 "Development source changed during scenario evaluation")
         if items:
-            (stage/"index.html").write_text(render(items, missing),encoding="utf-8")
+            (stage/"index.html").write_bytes(render(items, missing).encode("utf-8"))
         manifest = {"schema": VERSION, "base_run_id":m["run_id"], "source":common, "cities":[i["passport"]["city"] for i in items],
                     "missing": missing, "independent_validation":"not_supplied",
                     "dated_operating_conditions":operating_proof,
