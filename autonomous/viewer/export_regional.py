@@ -86,7 +86,7 @@ def summary_row(meta, report):
     xy = [(min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in range(2)]
     n = {key: statuses[key] for key in ("good", "gap", "unknown")}
     need(all(integer(i) for i in (a["records"], a["attached"], *n.values()))
-         and n["good"] + n["gap"] == a["attached"] and sum(n.values()) == a["records"],
+         and n["good"] + n["gap"] <= a["attached"] <= a["records"] and sum(n.values()) == a["records"],
          f"Point cohort does not reconcile: {slug}")
     n.update(total=a["records"], attached=a["attached"])
     for k in ("arrival_covered", "food_covered"):

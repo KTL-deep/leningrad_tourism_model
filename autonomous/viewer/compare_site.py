@@ -35,6 +35,30 @@ def read_page(path):
     return json.loads("".join(reader.payload))
 
 
+def section_differences(a, b):
+    """Report changed fields including geometry/IDs, with bounded diagnostic output."""
+    found = []
+    def walk(left, right, path):
+        if len(found) >= 80 or left == right:
+            return
+        if type(left) is not type(right):
+            found.append(path); return
+        if isinstance(left, dict):
+            for key in sorted(left.keys() | right.keys()):
+                if key not in left or key not in right:
+                    if len(found) < 80: found.append(path + "/" + key)
+                else:
+                    walk(left[key], right[key], path + "/" + key)
+        elif isinstance(left, list):
+            if len(left) != len(right):
+                found.append(path + "/length")
+            for idx, (x, y) in enumerate(zip(left, right)):
+                walk(x, y, path + "/" + str(idx))
+        else:
+            found.append(path)
+    walk(a,b,"")
+    return found
+
 def compare(old, new):
     def cities(bundle):
         return {r["id"]: r for r in bundle["cities"]}
@@ -62,6 +86,7 @@ def compare(old, new):
     old_road, new_road = roads(old), roads(new)
     source = {key: old.get(key) == new.get(key) for key in ("pbf_sha256", "snapshot", "method", "thresholds")}
     return {
+        "all_fields_equal": old == new, "changed_paths_first_80": section_differences(old,new),
         "same_source": source, "cities_in_site": sorted(prior), "cities_in_new_run": sorted(current),
         "cities_changed": changed,
         "road_pairs_changed": [list(x) for x in sorted(old_road.keys() | new_road.keys())
@@ -79,7 +104,7 @@ def main():
     args = parser.parse_args()
     result = compare(read_page(args.reference), read_page(args.new))
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    match = (all(result["same_source"].values())
+    match = (result["all_fields_equal"] and all(result["same_source"].values())
              and result["cities_in_site"] == result["cities_in_new_run"]
              and not result["cities_changed"] and not result["road_pairs_changed"]
              and result["timetable_status_equal"] and result["proxy_sensitivity_equal"])

@@ -148,20 +148,16 @@ def run_fresh(repo, cities, pbf, cache, opts, out):
     import live_pbf_city as runner
     runner.spatial.bound_repository(repo)
     if opts.require_cached_layers:
-        from importlib import import_module
-
         prepare = runner.prepare_layers
-        extractor_id = runner.digest_file(Path(import_module("src.etl.osm_extract_parsing").__file__), 2**20)[0]
 
         def cached_only(pbf, area, cache, source_sha, source_stamp, relation_ids, **kwargs):
-            identity = {"policy": runner.POLICY, "extractor": extractor_id, "scope": area.area_id,
-                        "pbf_sha256": source_sha, "osm_timestamp": source_stamp, **relation_ids}
+            identity = runner.layer_identity(area, source_sha, source_stamp, relation_ids)
             key = sha256(runner.canonical(identity)).hexdigest()
             require((cache / "layers" / key / "manifest.json").is_file(),
                     f"No prepared physical layers for {area.area_id}; cold PBF parsing not permitted")
             return prepare(pbf, area, cache, source_sha, source_stamp, relation_ids, **kwargs)
 
-        runner.prepare_layers = cached_only
+        # Patch only while each city is running; never leak cached-only policy to a later run.
     if pbf is None:
         pbf, record = runner.get_default_pbf(cache / "provider")
         require(proof(pbf) == {k: record[k] for k in ("sha256", "size")}, "Provider PBF mismatch")
@@ -170,7 +166,10 @@ def run_fresh(repo, cities, pbf, cache, opts, out):
     for number, name in enumerate(cities, 1):
         try:
             with (out / f"city-{number:02d}.log").open("x", encoding="utf-8") as log:
-                doc = runner.run(name, opts.region, cache, pbf, opts.max_age_days,
+                from unittest.mock import patch
+                from contextlib import nullcontext
+                with (patch.object(runner, "prepare_layers", cached_only) if opts.require_cached_layers else nullcontext()):
+                    doc = runner.run(name, opts.region, cache, pbf, opts.max_age_days,
                                  opts.max_pairs, opts.max_fragility_edges,
                                  progress=lambda step: print(step, file=log, flush=True),
                                  **({"archive_as_of": opts.archive_as_of,
@@ -361,7 +360,34 @@ def export_review(opts, rows, common, out):
     return "review/regional/index.html"
 
 
+def atomic_status(out, state, names, **extra):
+    target = out / "run-status.json"
+    data = {"schema": 1, "state": state, "selected_cities": list(names),
+            "publishable": state == "completed", **extra}
+    with __import__("tempfile").NamedTemporaryFile(dir=out, delete=False) as tmp:
+        tmp.write(canon(data) + b"\n")
+    try:
+        Path(tmp.name).replace(target)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
 def orchestrate(opts):
+    names = opts.city or CITIES
+    # Exclusive directory ownership. A conflicting run must never be modified.
+    out = opts.out
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    atomic_status(out, "running", names)
+    try:
+        manifest = _orchestrate(opts)
+        missing = [r for r in manifest["cities"] if r["status"] == "not_calculated"]
+        state = ("failed" if len(missing) == len(names) else "partial") if missing else "completed"
+        atomic_status(out, state, names, missing=missing, run_id=manifest["run_id"])
+        return manifest
+    except Exception as error:
+        atomic_status(out, "failed", names, error_kind=type(error).__name__, reason=str(error))
+        raise
+
+def _orchestrate(opts):
     names = opts.city or CITIES
     require(len(names) <= 50 and len(set(names)) == len(names), "City names must be distinct")
     require(all(x == x.strip() and 0 < len(x) <= 120 and "," not in x for x in names),
@@ -372,7 +398,6 @@ def orchestrate(opts):
     else:
         results, failures, pbf = None, None, opts.pbf
     out = opts.out
-    out.mkdir(mode=0o700, parents=False, exist_ok=False)
     if results is None:
         results, failures, pbf = run_fresh(opts.repo, names, pbf, opts.cache, opts, out)
     common, rows = None, []
@@ -399,7 +424,8 @@ def orchestrate(opts):
             require(opts.archive_sha256 == common["pbf"]["sha256"] and
                     opts.archive_as_of == common["snapshot"]["reference_as_of_utc"],
                     "Archived cohort differs from requested snapshot")
-    if opts.portfolios or opts.portfolio_runner:
+    complete = all("report" in r for r in rows)
+    if complete and (opts.portfolios or opts.portfolio_runner):
         require(common is not None, "Portfolio stage needs valid city reports")
         if opts.portfolio_runner:
             require(pbf is not None, "Portfolio calculation requires the frozen PBF")
@@ -420,7 +446,7 @@ def orchestrate(opts):
                 archive_portfolios(phase_out, rows, common, out)
         else:
             archive_portfolios(opts.portfolios, rows, common, out)
-    if opts.regional_report or opts.regional_runner:
+    if complete and (opts.regional_report or opts.regional_runner):
         require(common is not None, "Regional stage requires valid city reports")
         if opts.regional_runner:
             run_regional(opts, pbf, rows, common, out)
@@ -433,25 +459,25 @@ def orchestrate(opts):
         emit(out / "comparison.json", comparison)
         (out / "comparison.md").write_text(markdown(comparison), encoding="utf-8")
     entry_point = None
-    if opts.review_exporter or opts.build_site:
+    if complete and (opts.review_exporter or opts.build_site):
         entry_point = export_review(opts, rows, common, out)
     manifest = {"schema": "regional-workflow-manifest-v1",
-                "status": "partial" if any(r["status"] != "succeeded" for r in rows) else "succeeded",
+                "status": ("failed" if common is None else "partial") if not complete else "succeeded",
                 "mode": workflow_mode(opts, common),
                 "ai_runtime": False, "manual_curated_runtime": False, "common": common, "cities": rows,
                 "pbf_bytes_verified": pbf is not None and common is not None,
                 "caps": {"status": "not_recorded_in_frozen_reports"} if opts.reuse_city_reports else
                 {"max_pairs": opts.max_pairs, "max_fragility_edges": opts.max_fragility_edges},
-                "phase_status": {"portfolios": "bound_complete" if (opts.portfolios or opts.portfolio_runner) else "not_requested",
-                                 "regional_road_network": "bound_complete" if (opts.regional_report or opts.regional_runner) else "not_requested"},
+                "phase_status": {"portfolios": ("bound_complete" if complete else "blocked_incomplete_cohort") if (opts.portfolios or opts.portfolio_runner) else "not_requested",
+                                 "regional_road_network": ("bound_complete" if complete else "blocked_incomplete_cohort") if (opts.regional_report or opts.regional_runner) else "not_requested"},
                 "artifacts": {p.relative_to(out).as_posix(): proof(p)
-                              for p in sorted(out.rglob("*")) if p.is_file()},
+                              for p in sorted(out.rglob("*")) if p.is_file() and p.name != "run-status.json"},
                 "workflow_sha256": proof(Path(__file__))["sha256"]}
     if entry_point is not None:
         manifest["review_entry_point"] = entry_point
     manifest["run_id"] = sha256(canon(manifest)).hexdigest()[:32]
     emit(out / "run-manifest.json", manifest)
-    if getattr(opts, "develop", False):
+    if complete and getattr(opts, "develop", False):
         from development_workflow import build as build_development
         outcome = build_development(out, list(dict.fromkeys([opts.cache, *opts.layers_cache])),
                                     pbf, out / "development", operating=opts.operating_conditions)
@@ -531,7 +557,7 @@ def main(argv=None):
         require(opts.build_site or bool(opts.review_exporter) == bool(opts.method_url),
                 "Review exporter requires an explicit pinned methodology URL")
         manifest = orchestrate(opts)
-    except (OSError, KeyError, ValueError, TypeError) as error:
+    except (OSError, KeyError, ValueError, TypeError, RuntimeError) as error:
         print(f"Workflow rejected: {error}", file=sys.stderr)
         return 2
     summary = {k: manifest[k] for k in ("run_id", "status", "mode", "review_entry_point", "development_run_id", "development_entry_point")

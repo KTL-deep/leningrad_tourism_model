@@ -53,7 +53,7 @@ def implementation_fingerprint():
         "spatial_city_run": Path(spatial.__file__),
         "network_diagnostics": Path(import_module("network_diagnostics").__file__),
     }
-    for label in ("src.etl.osm_extract_parsing", "src.analysis.walking_network",
+    for label in ("src.etl.osm_extract_parsing", "src.etl.osm_parsing", "src.analysis.walking_network",
                   "src.pipeline.walking_accessibility", "src.data_models.study_area"):
         modules[label] = Path(import_module(label).__file__)
     components = {label: digest_file(path, 2**20)[0] for label, path in modules.items()}
@@ -160,12 +160,23 @@ def read_features(path, role):
     return {"type": "FeatureCollection", "features": result}, {"sha256": h.hexdigest(), "size": size}
 
 
+def layer_identity(area, source_sha, source_stamp, relation_ids):
+    # The classifier is imported by the extractor; changing it invalidates a warm cache.
+    root = Path(__file__).resolve().parents[1]
+    implementations = {"extractor": Path(import_module("src.etl.osm_extract_parsing").__file__),
+                       "classifier": root / "src/etl/osm_parsing.py",
+                       "area": root / "src/data_models/study_area.py"}
+    return {"policy": POLICY, "code": {k: digest_file(v, 2**20)[0] for k, v in implementations.items()},
+            "scope": area.area_id,
+            "geometry_sha256": sha256(canonical([getattr(area, k, None) for k in
+                ("request_geometry", "analysis_geometry")])).hexdigest(),
+            "pbf_sha256": source_sha, "osm_timestamp": source_stamp, **relation_ids}
+
+
 def prepare_layers(pbf, area, cache, source_sha, source_stamp, relation_ids, *, archive_ref=None):
     from src.etl.osm_extract_parsing import extract_layers
 
-    extractor_id = digest_file(Path(import_module("src.etl.osm_extract_parsing").__file__), 2**20)[0]
-    identity = {"policy": POLICY, "extractor": extractor_id, "scope": area.area_id,
-                "pbf_sha256": source_sha, "osm_timestamp": source_stamp, **relation_ids}
+    identity = layer_identity(area, source_sha, source_stamp, relation_ids)
     key = sha256(canonical(identity)).hexdigest()
     slot = cache / "layers" / key
     slot.parent.mkdir(parents=True, exist_ok=True)
