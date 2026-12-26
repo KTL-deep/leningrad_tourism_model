@@ -133,5 +133,5 @@ def build(manifest: Path, out: Path, specs=(), portfolios=()):
     marker = '<script id="summary" type="application/json">{}</script>'
     need(page.count(marker) == 1, "Invalid Site template")
     out.mkdir()
-    (out / "index.html").write_text(page.replace(marker, marker.replace("{}", payload), 1), encoding="utf-8")
-    (out / "summary.json").write_text(payload + "\n", encoding="utf-8")
+    (out / "index.html").write_text(page.replace(marker, marker.replace("{}", payload), 1), encoding="utf-8", newline="\n")
+    (out / "summary.json").write_text(payload + "\n", encoding="utf-8", newline="\n")
