@@ -232,7 +232,7 @@ def extract_layers(pbf: Path, area, directory: Path, *, native_tag_filter: bool 
         # Open output handles only after the candidate prepass succeeds. Keep
         # opening inside the cleanup guard in case opening a later layer fails.
         for role, path in paths.items():
-            files[role] = path.open("w", encoding="utf-8")
+            files[role] = path.open("w", encoding="utf-8", newline="\n")
         handler = RelationHandler() if include_relations else Handler()
         # Content-addressed cache paths end in a SHA-256, not .pbf. Never rely
         # on extension-based format inference for the verified PBF source.

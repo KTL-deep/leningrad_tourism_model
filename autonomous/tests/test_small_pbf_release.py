@@ -57,6 +57,8 @@ def run(root, cities, name, resume=None):
 def test_synthetic_pbf_single_then_pair_resumes_only_completed_city(tmp_path):
     fixture(tmp_path)
     a,one=run(tmp_path,["Выборг"],"one")
+    for layer in (tmp_path/"cache"/"layers").glob("*/*.features"):
+        assert b"\r\n" not in layer.read_bytes(), "Derived observations must be byte-portable."
     assert one["cities"]==["Выборг"] and one["node_summary"][0]["physical_graph_rebuilt"]
     shadow=json.loads((a/"decision/nodes/vyborg/edge-policy-diff.json").read_bytes())
     assert shadow["delta_graph"]["graph_directed_edges"]<0
