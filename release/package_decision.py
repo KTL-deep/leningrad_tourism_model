@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import sys
 from pathlib import Path
 import zipfile
 
@@ -59,6 +60,15 @@ def build(decision,out,*,replay_root=None,reference_decision=None):
         for r in m["node_summary"]:
             for key in ("landmarks","known","both","attached"):w.writerow([r["city"],key,ow[r["city"]][key],r[key],r[key]-ow[r["city"]][key]])
         files["snapshot-comparison.csv"]=s.getvalue().encode("utf-8-sig")
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"autonomous"))
+        from development.revision import revise
+        changes=[]
+        for path in sorted((decision/"nodes").glob("*/site-registry.json")):
+            rel=path.relative_to(decision)
+            if not (reference_decision/rel).is_file():raise ValueError("Re-export reference decision with current method to compare old choices")
+            changes.append(revise(read(reference_decision/rel),read(path)))
+        if len(changes)!=len(ow):raise ValueError("Incomplete site revision inputs")
+        files["package-revision.json"]=(json.dumps(changes,ensure_ascii=False,indent=2,sort_keys=True)+"\n").encode()
         parts+=["","snapshot-comparison.csv сравнивает два разных снимка и показывает изменения знаменателей. Это чувствительность к данным, не эффект решения."]
     parts+=["","© OpenStreetMap contributors (ODbL). Данные Geofabrik. Научные выводы о спросе, эффективности в натуре и разрешениях требуют других данных."]
     files["КАК ЧИТАТЬ ИТОГИ.md"]=("\n".join(parts)+"\n").encode()

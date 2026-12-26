@@ -32,5 +32,39 @@
     "revenue",
     "implementation_cost",
     "realised_effect"
-  ]
+  ],
+  "trip_profile": {
+    "weekday": "Sa",
+    "start_min": 600,
+    "limit_min": 240,
+    "visit_min": 45,
+    "meal_min": 30
+  },
+  "sensitivity_profile": {
+    "local_threshold_minutes": [
+      10,
+      15,
+      20
+    ],
+    "walking_speeds_m_s": [
+      1.0,
+      1.25,
+      1.5
+    ],
+    "comparison_budgets_min": [
+      180,
+      240,
+      300
+    ],
+    "remaining_attachment_cutoffs_m": [
+      25,
+      50
+    ],
+    "one_organizational_session_offset_min": 60
+  },
+  "sample": {
+    "maximum_stratified_pairs_per_city": 24,
+    "selection": "before evaluating routes, IDs retained if unavailable"
+  },
+  "approval": "technical profile for reproduction; not supervisor approval, field pre-registration, or evidence of demand"
 }

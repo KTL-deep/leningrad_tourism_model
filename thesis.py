@@ -18,12 +18,21 @@ from site_summary import build as build_summary
 from development.presentation import render
 from development.report_export import deliver
 
-REFERENCE = json.loads((ROOT / "release/reference-manifest.json").read_text())
-EXPERIMENT = json.loads((ROOT / "configs/experiment-v1.json").read_text())
+REFERENCE = json.loads((ROOT / "release/reference-manifest.json").read_bytes())
+EXPERIMENT = json.loads((ROOT / "configs/experiment-v1.json").read_bytes())
 
 def require(flag, message):
     if not flag:
         raise ValueError(message)
+
+def check_experiment(city,trip):
+    require(tuple(EXPERIMENT["cities"])==tuple(CITIES), "Experiment and CLI cohort differ")
+    s=EXPERIMENT["spatial"]; t=city["city_development"]["thresholds"]; m=city["methodology"]
+    require(t["minutes"]==m["threshold_minutes"]==s["threshold_minutes"] and
+            t["snap_m"]==m["attachment_limit_m"]==s["attachment_limit_m"] and
+            t["speed_m_s"]==m["walking_speed_m_s"]==s["walking_speed_m_s"] and
+            m["surrounding_m"]==s["buffer_m"],"Declared spatial experiment differs from calculated city")
+    require(trip["profile"]==EXPERIMENT["trip_profile"],"Declared visit profile differs from calculated trip")
 
 def sha(b):
     return hashlib.sha256(b).hexdigest()
@@ -127,6 +136,7 @@ def replay(zpath, out, summary_reference=None):
             t=json.loads(z.read("replay/replayed-map/"+cid+".json"))
             require(t["passport"]["city"]==city and t["source_report_sha256"]==sha(cbytes)
                     and t["source_pbf_sha256"]==REFERENCE["pbf_sha256"],"Trip bound to another baseline")
+            check_experiment(c,t)
             trips.append(t); diagnostics+=cohorts(c,p); inputs.append((c,p,t))
         cfg=tmp/"inputs.json";save(cfg,{"cities":meta,"method_url":SITE_METHOD_URL})
         build_summary(cfg,out/"site",portfolios=portfolios)
@@ -176,6 +186,7 @@ def process_calculated_run(src,out,cache=None,graph_pbf=None):
         require(proof(dev/fn)==dm["artifacts"][fn],"Invalid trip bytes")
         t=json.loads((dev/fn).read_bytes())
         require(t["source_report_sha256"]==row["source_report_sha256"] and t["source_pbf_sha256"]==m["common"]["pbf"]["sha256"],"Trip source differs")
+        check_experiment(c,t)
         inputs.append((c,p,t))
     road=checked(src,m,"regional-road-network.json") if "regional-road-network.json" in m["artifacts"] else None
     deliver(inputs,out,"decision_export_from_verified_calculation",road,cache=cache,pbf=graph_pbf)

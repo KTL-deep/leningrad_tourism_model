@@ -102,3 +102,28 @@ def test_attachment_sensitivity_keeps_denominator_and_direct_distinction():
         return dict(role="attraction",attached=True,attachment=att,offset_m=off,arrival_axis="within",food_axis="within")
     values=attach_sensitivity([r("mapped_network_node",0),r("conditional_nearby_node",0),r("conditional_nearby_node",28)])
     assert [v["both_within"] for v in values]==[3,3,2,1] and [v["denominator"] for v in values]==[3]*4
+
+def test_old_choice_retained_before_reselect_missing_site_not_zero():
+    from development.revision import revise
+    a=dict(city="Город",source_pbf_sha256="old",all_ids=["b","c"],arrival_within_ids=["b"],baseline_both=0,
+           selected_site_ids=["old"],food_gain_ids_by_site={"old":["b"]})
+    b=a|dict(source_pbf_sha256="new",all_ids=["b","n"],selected_site_ids=["new"],food_gain_ids_by_site={"new":[]})
+    r=revise(a,b)
+    assert r["old_on_old"]["joint_delta"]==1 and r["old_on_new"]["joint_delta"] is None and r["new_on_new"]["joint_delta"]==0
+    assert r["landmark_jaccard"]==1/3 and r["entered_ids"]==["n"] and r["left_ids"]==["c"]
+
+def test_unknown_hours_do_not_become_a_calendar_or_field_confirmation():
+    from development.timeline_evidence import operational
+    for status in ("structural_only_unknown_hours","dated_slot_booking_required","fits_reported_osm_hours"):
+        r=operational(dict(status=status,total_seconds=8000,structural_min_seconds=6000))
+        assert r["actual_visit_seconds"] is None and r["lower_bound_seconds"]==6000
+        assert (r["declared_hours_model_seconds"]==8000)==(status=="fits_reported_osm_hours")
+
+def test_config_has_exact_unicode_city_names_and_detects_parameter_drift():
+    assert tuple(thesis.EXPERIMENT["cities"])==wf.CITIES
+    c={"city_development":{"thresholds":{"minutes":15,"snap_m":50,"speed_m_s":1.25}},
+       "methodology":{"threshold_minutes":15,"attachment_limit_m":50,"walking_speed_m_s":1.25,"surrounding_m":5000}}
+    t={"profile":dict(thesis.EXPERIMENT["trip_profile"])}
+    thesis.check_experiment(c,t)
+    c["methodology"]["walking_speed_m_s"]=1.5
+    with pytest.raises(ValueError):thesis.check_experiment(c,t)

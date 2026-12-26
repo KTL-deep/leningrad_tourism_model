@@ -51,12 +51,13 @@ def deliver(inputs,out,mode,region=None,*,cache=None,pbf=None):
             cases[key]={}
             for mode_,v in modes.items():
                 meal=v.get("meal"); m=None if not meal else {"id":meal["id"],"name":meal.get("name") or meal["id"],"xy":meal["xy"],"role":"meal"}
-                cases[key][mode_]={"legs":[leg["line"] for leg in v.get("legs",[])],"meal":m,
+                cases[key][mode_]={"lower_bound_seconds":v.get("structural_min_seconds"),"waiting_seconds":v.get("waiting_seconds"),"window_b":v.get("attraction_window"),"window_c":v.get("meal_window"),"legs":[leg["line"] for leg in v.get("legs",[])],"meal":m,
                     "status":v["status"],"seconds":v.get("total_seconds"),"uses_site":v.get("uses_hypothetical_service")}
         ui.append({"name":name,"snapshot":city["as_of"],"cohort":len(p["fixed_landmark_ids"]),
            "unknown":p["baseline"]["overall_unknown"],"cards":d["scenario_cards"],"controls":d["controls"],
            "thresholds":d["threshold_sensitivity"],"session":d["hypothetical_session"],
-           "cases":cases,"points":pts,"streets":streets,"profile":d["fixed_profile"],
+           "cases":cases,"points":pts,"streets":streets,"profile":d["fixed_profile"],"budgets":d["budget_sensitivity"],"speed":d["speed_sensitivity"],
+           "source_case":d["source_case"],"operating":trip.get("dated_operating_conditions_applied",[]),
            "gain_points":gain_by_package.get(basis,[]),"incident_line":trip.get("model_incident_line")})
     write_json(out/"city-dossiers.json",docs);write_csv(out/"scenario-cards.csv",scenarios)
     write_csv(out/"transitions.csv",transitions);write_csv(out/"controls.csv",controls);write_csv(out/"threshold-sensitivity.csv",sensitivity)

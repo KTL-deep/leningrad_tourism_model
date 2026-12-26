@@ -40,7 +40,11 @@ const {chromium}=require(process.env.VKR_PLAYWRIGHT_MODULE||'playwright-core');
     }
    }}
   }
-  await page.close();
+  await city.selectOption({index:0});
+  await page.locator('#zi').click();const enlarged=await page.locator('#map').getAttribute('viewBox');assert.notEqual(enlarged,'0 0 800 440');
+  await page.locator('#map').focus();await page.keyboard.press('ArrowRight');assert.notEqual(await page.locator('#map').getAttribute('viewBox'),enlarged);
+  await page.keyboard.press('Home');assert.equal(await page.locator('#map').getAttribute('viewBox'),'0 0 800 440');
+  assert(await page.locator('#places li').count()>0); await page.close();
  }
  assert.deepEqual(failures,[]);assert.deepEqual(external,[]);
  fs.writeFileSync(out,JSON.stringify({states:result.length,viewports:[390,844,1280],errors:failures,external_network:external},null,2),{flag:'wx'});

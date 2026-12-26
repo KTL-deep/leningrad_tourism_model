@@ -36,7 +36,17 @@ def write_evidence(city,portfolio,trip,regional,path,*,cache=None,pbf=None):
     from development.fixed_sample import evaluate_fixed_sample
     from development.protocol import Profile
     from development.report_export import write_json, write_csv
+    from development.revision import site_registry
+    write_json(path/"site-registry.json",site_registry(city,portfolio))
     sample=evaluate_fixed_sample(ctx,g,portfolio,Profile(**trip["profile"]))
+    from development.timeline_evidence import operational, timeline
+    for row in sample["results"]:
+        for group in ("models","ablations","window_relaxations"):
+            for value in row[group].values():
+                # Keep the original engine value and expose a separately named,
+                # deliberately nullable claim about modeled operating time.
+                value.update(operational(value))
+    write_json(path/"trip-timeline.json",timeline(trip))
     write_json(path/"sample-trips.json",sample)
     write_csv(path/"sample-trips.csv", [dict(case_id=row["id"],a=row["origin_id"],b=row["destination_id"],group=group,mode=mode,**val)
         for row in sample["results"] for group in ("models","ablations","window_relaxations") for mode,val in row[group].items()])
