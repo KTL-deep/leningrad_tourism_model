@@ -1,5 +1,8 @@
 # Leningrad Tourism Model — развитие туристического каркаса
 
+**ВКР, шесть городов:** [одна команда расчёта или проверочного повтора](release/README.md); [границы эксперимента](docs/release_scope.md).
+
+
 ![Python audit](https://img.shields.io/badge/audit-Python%203.11-blue)
 ![BlocksNet](https://img.shields.io/badge/powered%20by-BlocksNet-orange)
 ![Streamlit](https://img.shields.io/badge/UI-Streamlit-red)

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "base_commit": "df5dd888eed7ae929aefd1ce2310a78ea68dfc4f",
+  "snapshot_utc": "2026-12-18T21:21:19Z",
+  "pbf_sha256": "7ffc3d5571aade15bcffce5a81721df1858abd4f30cfe2bcdd13f605548333cc",
+  "input_zip_sha256": "53cac3b16d7212203d36ff4ffe80a659a173f7e51fe34053db61c25103def020",
+  "baseline": {
+    "summary": "1ad862c676d2ef51e79aa9e76571584528069c185d48edc5c5f90582a28ac462",
+    "trip_after_hours_fix": "03e383fb2d9107c49b59317d1c1cea802658c9206864a87537eb1af1b38127c6",
+    "trip_before_hours_fix": "1fc538d47fd9f394ba270915c78cf8a66689f3e35b77137da625e59a612e4e19",
+    "private_sites_v6": null
+  },
+  "private_sites_v6_status": "blocked_no_authorized_full_export"
+}
