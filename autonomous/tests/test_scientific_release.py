@@ -1,0 +1,77 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+import pytest
+import thesis
+import regional_workflow as wf
+from development.decision_dossier import controls, sensitivity, timed_chain
+
+def test_independent_and_joint_differ_at_same_resource_and_preserve_ids():
+    m={"A":{1,2,3,4},"B":{1,2,5},"C":{3,4,6}}
+    k=controls(m,set(range(1,7)),budget=2)[1]
+    assert k["independent_site_ids"]==["A","B"] and k["independent_both_delta"]==5
+    assert k["joint_site_ids"]==["B","C"] and k["joint_both_delta"]==6
+    assert k["possible_sets"]==3 and k["distinct_unions"]==3
+    assert controls(m,set(),budget=1)[0]["joint_both_delta"]==0
+    assert controls(m,{1},budget=1,cap=1)[0]["joint_site_ids"] is None
+
+def test_sensitivity_does_not_convert_missing_to_zero_or_round_through_boundary():
+    rows=[{"arrival_status":"within","food_status":"within","arrival_minutes":10.000,"food_minutes":1},
+          {"arrival_status":"unknown","food_status":"unknown"},
+          {"arrival_status":"beyond","food_status":"unknown","arrival_minutes":40}]
+    out=sensitivity(rows)
+    assert (out[0]["both"],out[0]["unknown"],out[0]["gap"])==(0,2,1)
+    assert (out[1]["both"],out[1]["unknown"],out[1]["gap"])==(1,1,1)
+
+def test_retiming_does_not_invent_new_meal_hours_or_visit():
+    profile=dict(start_min=600,visit_min=45,meal_min=30,limit_min=240)
+    row={"legs":[{"walk_seconds":1800},{"walk_seconds":300},{"walk_seconds":300}],
+         "status":"does_not_fit_reported_schedule","meal_window":"not_established"}
+    assert timed_chain(row,profile,attraction_start=1700)["result"]=="misses_hypothetical_session"
+    v=timed_chain(row,profile,attraction_start=1800)
+    assert v["result"]=="spatially_fits_meal_window_unknown" and v["total_seconds"] is None
+    assert not v["confirmed"]
+    assert timed_chain(row|{"legs":row["legs"][:2]},profile)["result"]=="no_complete_directed_chain"
+
+def test_full_reference_diff_detects_same_length_geometry_changed_and_duplicate_payload():
+    a=b'<script id="trip-data" type="application/json">{"line":[[1,2],[4,5]]}</script>'
+    b=a.replace(b'[4,5]',b'[5,4]')
+    assert not thesis.compare_pages(a,b,"trip-data",thesis.sha(a))["all_payload_fields_equal"]
+    with pytest.raises(ValueError):thesis.payload((a+a).decode(),"trip-data")
+    with pytest.raises(ValueError):thesis.compare_pages(a,b,"trip-data","0"*64)
+
+def test_zero_cities_write_failed_not_six_roads_or_a_publishable_site(tmp_path):
+    failures={c:{"reason":"test provider unavailable","error_kind":"OSError"} for c in wf.CITIES}
+    out=tmp_path/"nested"/"case"
+    with patch.object(wf,"run_fresh",return_value=({},failures,None)):
+        assert wf.main(["--develop","--out",str(out)])==2
+    state=json.loads((out/"run-status.json").read_bytes())
+    m=json.loads((out/"run-manifest.json").read_bytes())
+    assert state["state"]==m["status"]=="failed" and not state["publishable"]
+    assert len(state["missing"])==6 and m["phase_status"]["regional_road_network"]=="blocked_incomplete_cohort"
+    assert not (out/"regional-road-network.json").exists() and not (out/"site").exists()
+    original=(out/"run-status.json").read_bytes()
+    assert wf.main(["--develop","--out",str(out)])==2
+    assert (out/"run-status.json").read_bytes()==original
+
+def test_provider_exceptions_not_success(tmp_path):
+    out=tmp_path/"run"
+    with patch.object(wf,"run_fresh",side_effect=OSError("test source unavailable")):
+        assert wf.main(["--develop","--out",str(out)])==2
+    assert json.loads((out/"run-status.json").read_bytes())["state"]=="failed"
+    assert not (out/"run-manifest.json").exists()
+
+@pytest.mark.skipif(not os.environ.get("VKR_TEST_EVIDENCE_ZIP"),reason="Approved frozen six-city ZIP not supplied")
+def test_real_six_city_reference_to_decision_screen(tmp_path):
+    out=tmp_path/"ВКР без сети"
+    with patch("socket.socket.connect",side_effect=AssertionError("network is forbidden")):
+        assert thesis.main(["--evidence-zip",os.environ["VKR_TEST_EVIDENCE_ZIP"],"--out",str(out)])==0
+    d=json.loads((out/"decision/city-dossiers.json").read_bytes())
+    assert [v["city"] for v in d]==list(wf.CITIES)
+    lp=next(v for v in d if v["city"]=="Лодейное Поле")
+    s=next(v for v in lp["scenario_cards"] if v["id"]=="S2")
+    assert (s["both_before"],s["both_after"],s["arrival_delta"],s["uses_site"])==(49,66,0,False)
+    assert lp["hypothetical_session"]["confirmed"] is False and lp["hypothetical_session"]["total_seconds"] is None
+    assert len(thesis.payload((out/"decision/index.html").read_text(encoding="utf-8"),"decision-data"))==6

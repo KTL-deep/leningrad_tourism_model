@@ -18,7 +18,7 @@
   "primary_outcome": "both_within",
   "denominators": {
     "all": "all unique OSM landmarks in the fixed city cohort",
-    "known": "landmarks with both baseline axes classifiable"
+    "known": "landmarks with a determinate joint outcome (both hits, or at least one definite miss)"
   },
   "control": "same network, normal adaptive routing; do not credit routes already available",
   "resource": "number of additional service sites, not rubles",

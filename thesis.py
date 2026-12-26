@@ -16,6 +16,7 @@ for directory in (ROOT / "autonomous", ROOT / "autonomous/viewer", ROOT):
 from regional_workflow import CITIES, CITY_IDS, SITE_METHOD_URL, canon, validate_city, verify_portfolio, main as regional_main
 from site_summary import build as build_summary
 from development.presentation import render
+from development.report_export import deliver
 
 REFERENCE = json.loads((ROOT / "release/reference-manifest.json").read_text())
 EXPERIMENT = json.loads((ROOT / "configs/experiment-v1.json").read_text())
@@ -98,7 +99,7 @@ def replay(zpath, out, summary_reference=None):
     require(sha(raw)==REFERENCE["input_zip_sha256"],"This is not the fixed six-city evidence archive")
     require(not out.exists(),"Choose a new output directory")
     out.mkdir(parents=True)
-    diagnostics, trips, meta, portfolios=[],[],[],[]
+    diagnostics, trips, meta, portfolios, inputs=[],[],[],[],[]
     with zipfile.ZipFile(zpath) as z, tempfile.TemporaryDirectory() as temp:
         names=z.namelist()
         require(len(set(names))==len(names),"Duplicate ZIP entry")
@@ -126,7 +127,7 @@ def replay(zpath, out, summary_reference=None):
             t=json.loads(z.read("replay/replayed-map/"+cid+".json"))
             require(t["passport"]["city"]==city and t["source_report_sha256"]==sha(cbytes)
                     and t["source_pbf_sha256"]==REFERENCE["pbf_sha256"],"Trip bound to another baseline")
-            trips.append(t); diagnostics+=cohorts(c,p)
+            trips.append(t); diagnostics+=cohorts(c,p); inputs.append((c,p,t))
         cfg=tmp/"inputs.json";save(cfg,{"cities":meta,"method_url":SITE_METHOD_URL})
         build_summary(cfg,out/"site",portfolios=portfolios)
         trip=render(trips).encode();(out/"trip.html").write_bytes(trip)
@@ -146,24 +147,52 @@ def replay(zpath, out, summary_reference=None):
             "pbf_bytes_reparsed":False,"archive_sha256":sha(raw),"experiment_sha256":sha(canon(EXPERIMENT)),
             "source_city_reports":[r["sha256"] for r in meta],"reference_comparison":diffs,
             "private_sites_v6":REFERENCE["private_sites_v6_status"],"field_observations":"not_supplied"}
+    deliver(inputs,out/"decision",report["mode"])
     save(out/"replay-manifest.json",report)
     return 0 if all(d.get("all_payload_fields_equal") and d.get("template_and_scripts_equal") for d in diffs.values()) else 2
+
+def process_calculated_run(src,out):
+    """Use only digest-bound inputs of an independent full calculation; never certify fresh PBF here."""
+    from regional_workflow import proof
+    from development_workflow import verify_manifest, checked, digest
+    src=src.resolve(strict=True)
+    m=verify_manifest(src)
+    require(not any(r.get("status")=="not_calculated" for r in m["cities"]), "Incomplete city cohort")
+    dev=src/"development"
+    dm=json.loads((dev/"development-manifest.json").read_bytes())
+    require(dm["run_id"]==digest({k:v for k,v in dm.items() if k!="run_id"})[:32] and dm["base_run_id"]==m["run_id"]
+            and not dm["missing"],"Development manifest is not bound to complete base")
+    inputs=[]
+    for row in m["cities"]:
+        c=checked(src,m,row["report"]);p=checked(src,m,row["portfolio"]["path"])
+        verify_portfolio(p,row,m["common"]);fn=CITY_IDS[c["city"]]+".json"
+        require(proof(dev/fn)==dm["artifacts"][fn],"Invalid trip bytes")
+        t=json.loads((dev/fn).read_bytes())
+        require(t["source_report_sha256"]==row["source_report_sha256"] and t["source_pbf_sha256"]==m["common"]["pbf"]["sha256"],"Trip source differs")
+        inputs.append((c,p,t))
+    road=checked(src,m,"regional-road-network.json") if "regional-road-network.json" in m["artifacts"] else None
+    deliver(inputs,out,"decision_export_from_verified_calculation",road)
+    return 0
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
-    group.add_argument("--evidence-zip",type=Path);group.add_argument("--pbf",type=Path)
+    group.add_argument("--evidence-zip",type=Path);group.add_argument("--pbf",type=Path);group.add_argument("--calculated-run",type=Path)
     p.add_argument("--out",type=Path,required=True);p.add_argument("--summary-reference",type=Path)
     p.add_argument("--as-of");p.add_argument("--sha256");p.add_argument("--cache",type=Path)
     p.add_argument("--city",action="append",choices=CITIES)
     a=p.parse_args(argv)
     try:
+        if a.calculated_run:
+            require(not (a.as_of or a.sha256 or a.cache or a.city or a.summary_reference),"Select inputs from the calculation manifest")
+            return process_calculated_run(a.calculated_run,a.out)
         if a.evidence_zip:
             require(not (a.as_of or a.sha256 or a.cache or a.city), "Archive output has a fixed input and cohort")
             return replay(a.evidence_zip,a.out,a.summary_reference)
         require(a.as_of and a.sha256 and a.cache and not a.summary_reference, "Use --sha256, --as-of and --cache with --pbf")
-        return regional_main(["--develop","--out",str(a.out),"--cache",str(a.cache),"--pbf",str(a.pbf),
+        code = regional_main(["--develop","--out",str(a.out),"--cache",str(a.cache),"--pbf",str(a.pbf),
             "--archive-as-of",a.as_of,"--archive-sha256",a.sha256,*[v for c in (a.city or []) for v in ("--city",c)]])
+        return code if code else process_calculated_run(a.out,a.out/"decision")
     except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as error:
         print("Rejected:",error,file=sys.stderr);return 2
 
