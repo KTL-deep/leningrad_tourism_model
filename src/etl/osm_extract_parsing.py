@@ -4,6 +4,9 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import time
+import sys
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 
 from pyproj import Geod
 from shapely.geometry import LineString, Point, Polygon, shape
@@ -20,6 +23,22 @@ MAX_PARSE_SECONDS = 1800
 # exceeding it fails extraction rather than silently dropping observations.
 MAX_RELATION_CANDIDATES = 200000
 PARSER_VERSION_RELATIONS = "geofabrik-node-way-multipolygon-observations-v2"
+
+
+@contextmanager
+def _location_index(directory: Path, platform: str):
+    """Linux tmpfs may SIGBUS during mmap. Keep the index on the actual cache volume.
+
+    Windows libosmium keeps a named mmap locked; its anonymous index is exercised
+    independently on native Windows. Both locations use the same sparse index type.
+    """
+    if platform=="win32":
+        yield "sparse_file_array"
+        return
+    root=directory.resolve(strict=True)
+    if "," in str(root):raise ValueError("libosmium index path may not contain a comma")
+    with TemporaryDirectory(prefix=".osmium-index-",dir=root) as work:
+        yield "sparse_file_array,"+str(Path(work)/"node-locations.idx")
 
 
 def extract_layers(pbf: Path, area, directory: Path, *, native_tag_filter: bool = False,
@@ -220,8 +239,8 @@ def extract_layers(pbf: Path, area, directory: Path, *, native_tag_filter: bool 
         filters = [osmium.filter.KeyFilter(
             "tourism", "historic", "amenity", "leisure", "shop", "railway", "highway", "public_transport"
         )] if native_tag_filter else []
-        handler.apply_file(osmium.io.File(str(pbf), "pbf"), locations=True,
-                            idx="sparse_file_array", filters=filters)
+        with _location_index(directory,sys.platform) as index:
+            handler.apply_file(osmium.io.File(str(pbf), "pbf"), locations=True,idx=index,filters=filters)
         if include_relations:
             for identifier, candidate in candidates.items():
                 check_deadline()

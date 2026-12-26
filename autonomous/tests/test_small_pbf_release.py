@@ -65,3 +65,14 @@ def test_synthetic_pbf_single_then_pair_resumes_only_completed_city(tmp_path):
     assert "resume_verified_city_and_layers" in (b/"city-01.log").read_text(encoding="utf-8")
     assert (b/"city-01.json").read_bytes()==(a/"city-01.json").read_bytes()
 
+
+def test_sparse_index_bound_to_cache_volume_cleanup_and_windows_variant(tmp_path):
+    from src.etl.osm_extract_parsing import _location_index
+    with _location_index(tmp_path, "linux") as index:
+        kind,value=index.split(",",1);target=Path(value);assert kind=="sparse_file_array" and target.parent.parent==tmp_path
+        target.write_bytes(b"synthetic mapping")
+    assert not target.parent.exists()
+    with _location_index(tmp_path,"win32") as index:assert index=="sparse_file_array"
+    bad=tmp_path/"invalid,location";bad.mkdir()
+    with pytest.raises(ValueError):
+        with _location_index(bad,"linux"):pass
