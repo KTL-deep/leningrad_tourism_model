@@ -71,6 +71,7 @@ def build(decision,out,*,replay_root=None,reference_decision=None):
         files["package-revision.json"]=(json.dumps(changes,ensure_ascii=False,indent=2,sort_keys=True)+"\n").encode()
         parts+=["","snapshot-comparison.csv сравнивает два разных снимка и показывает изменения знаменателей. Это чувствительность к данным, не эффект решения."]
     parts+=["","© OpenStreetMap contributors (ODbL). Данные Geofabrik. Научные выводы о спросе, эффективности в натуре и разрешениях требуют других данных."]
+    files["Границы выводов и план отчёта.md"]=Path(__file__).with_name("acceptance.md").read_bytes()
     files["КАК ЧИТАТЬ ИТОГИ.md"]=("\n".join(parts)+"\n").encode()
     files["SHA256SUMS.txt"]=("".join(f"{sha(v)}  {k}\n" for k,v in sorted(files.items()))).encode()
     with zipfile.ZipFile(out,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=7) as z:

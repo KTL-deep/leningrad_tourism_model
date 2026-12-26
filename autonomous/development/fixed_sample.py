@@ -147,13 +147,17 @@ def evaluate_fixed_sample(context, graph, portfolio, profile):
     meals = [_place(p) for p in rows if p["role"]=="food" and graph is not None and bound(p)]
     meals.sort(key=lambda p:p["id"])
     new = _site(portfolio, graph) if graph is not None else None
-    results = []
+    results = []; map_cases=[]
+    def mapped(r):
+        return {"status":r["status"],"seconds":r.get("total_seconds"),"uses_site":r.get("uses_hypothetical_service"),
+            "legs":[l["line"] for l in r.get("legs",[])],"meal":({k:r["meal"].get(k) for k in ("id","name","xy")}|{"role":"meal"}) if r.get("meal") else None}
     for case in selected:
         a, b = index.get(("arrival",case["origin_id"])), index.get(("attraction",case["destination_id"]))
         if (a is None or b is None or a["graph_node_id"] != case["origin_node"] or
             b["graph_node_id"] != case["destination_node"]):
             raise ValueError("Case identity does not match frozen POI rows")
         result = {k:case[k] for k in ("id","origin_id","destination_id","origin_node","destination_node")}
+        display={"id":case["id"],"points":[{k:point[k] for k in ("id","role","name","xy")} for point in (a,b)],"cases":{}}
         if graph is None:
             result["models"] = {m:_missing("verified_graph_not_supplied") for m in MODES}
             result["ablations"] = {m:_missing("verified_graph_not_supplied") for m in ABLATIONS}
@@ -166,11 +170,17 @@ def evaluate_fixed_sample(context, graph, portfolio, profile):
             start, stop = _place(a), _place(b)
             base = best_trip(graph,start,stop,meals,profile,router=router)
             result["models"] = {"S0": _compact(base)}
+            display["cases"]["S0"]=mapped(base)
             for mode, available in (("S2", [*meals,new]), ("conditional_site_only_check",[new])):
-                result["models"][mode] = (_compact(best_trip(graph,start,stop,available,profile,router=router))
-                                          if new else _missing("no_bound_single_hypothetical_site", "not_applicable"))
+                value=(best_trip(graph,start,stop,available,profile,router=router) if new else
+                       _missing("no_bound_single_hypothetical_site", "not_applicable"))
+                result["models"][mode]=_compact(value)
+                if mode=="S2":display["cases"]["S2"]=mapped(value)
             result["ablations"] = _ablate(graph,start,stop,meals,profile,router,base)
             result["window_relaxations"] = _relax_windows(graph,start,stop,meals,profile,router,base)
+        for key in ("S0","S2"):
+            if key not in display["cases"]:display["cases"][key]=mapped(result["models"][key])
+        map_cases.append(display)
         results.append(result)
     summary = {}
     groups = {"models": MODES, "ablations": ABLATIONS, "window_relaxations": WINDOW_RELAXATIONS}
@@ -184,7 +194,7 @@ def evaluate_fixed_sample(context, graph, portfolio, profile):
     return {"schema":"fixed-itinerary-sample-v1","city":passport["city"],"source_run_id":passport["source_run_id"],
             "profile":asdict(profile),"pbf_sha256":passport["pbf_sha256"],"eligible_count":registry["eligible_count"],
             "selected_ids":[c["id"] for c in selected], "results":results, "summary":summary,
-            "graph_supplied":graph is not None, "additional_site_id":new["id"] if new else None,
+            "map_cases":map_cases,"graph_supplied":graph is not None, "additional_site_id":new["id"] if new else None,
             "food_pool_ids":[p["id"] for p in meals] if graph is not None else None,
             "ablation_basis":"S0; modeled leg or reported window artificially disabled, not observed restrictions",
             "window_relaxation_basis":"S0; assume specified windows open only in contrast; transport lower bound omits dwell and all windows",

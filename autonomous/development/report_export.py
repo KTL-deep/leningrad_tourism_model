@@ -25,6 +25,7 @@ def deliver(inputs,out,mode,region=None,*,cache=None,pbf=None):
         d=dossier(city,p,trip);docs.append(d)
         name=d["city"]
         evidence=write_evidence(city,p,trip,region,out/"nodes"/CITY_IDS[name],cache=cache,pbf=pbf)
+        mapped=evidence.pop("map_cases")
         offsets.extend([{"city":name}|r for r in evidence.pop("attachment_sensitivity")]);node_rows.append(evidence)
         for src,target in (("scenario_cards",scenarios),("transitions",transitions),("controls",controls),("threshold_sensitivity",sensitivity)):
             target.extend([{"city":name}|r for r in d[src]])
@@ -53,7 +54,7 @@ def deliver(inputs,out,mode,region=None,*,cache=None,pbf=None):
                 meal=v.get("meal"); m=None if not meal else {"id":meal["id"],"name":meal.get("name") or meal["id"],"xy":meal["xy"],"role":"meal"}
                 cases[key][mode_]={"lower_bound_seconds":v.get("structural_min_seconds"),"waiting_seconds":v.get("waiting_seconds"),"window_b":v.get("attraction_window"),"window_c":v.get("meal_window"),"legs":[leg["line"] for leg in v.get("legs",[])],"meal":m,
                     "status":v["status"],"seconds":v.get("total_seconds"),"uses_site":v.get("uses_hypothetical_service")}
-        ui.append({"name":name,"snapshot":city["as_of"],"cohort":len(p["fixed_landmark_ids"]),
+        ui.append({"name":name,"samples":mapped,"snapshot":city["as_of"],"cohort":len(p["fixed_landmark_ids"]),
            "unknown":p["baseline"]["overall_unknown"],"cards":d["scenario_cards"],"controls":d["controls"],
            "thresholds":d["threshold_sensitivity"],"session":d["hypothetical_session"],
            "cases":cases,"points":pts,"streets":streets,"profile":d["fixed_profile"],"budgets":d["budget_sensitivity"],"speed":d["speed_sensitivity"],

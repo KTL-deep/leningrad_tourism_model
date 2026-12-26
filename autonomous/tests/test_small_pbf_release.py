@@ -43,11 +43,15 @@ def run(root, cities, name, resume=None):
     for c in cities:args+=["--city",c]
     if resume:args+=["--resume-checkpoints",str(resume)]
     import os
-    env=dict(os.environ,PYTHONIOENCODING="utf-8")
+    guard=root/"offline-guard";guard.mkdir(exist_ok=True)
+    (guard/"sitecustomize.py").write_text("import sys\ndef block(event,args):\n if event in ('socket.connect','socket.getaddrinfo'):raise RuntimeError('Offline QA forbids outbound socket')\nsys.addaudithook(block)\n",encoding="utf-8")
+    env=dict(os.environ,PYTHONIOENCODING="utf-8",PYTHONPATH=str(guard)+(os.pathsep+os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""))
     cp=subprocess.run(args,cwd=ROOT,env=env,capture_output=True,encoding="utf-8",timeout=170)
     debug=[(str(log),log.read_text(encoding="utf-8",errors="replace")[-2000:]) for log in out.glob("*.log")]
     assert cp.returncode==0,(cp.stdout,cp.stderr,debug)
     assert (out/"decision/index.html").is_file() and not (out/"regional-road-network.json").exists()
+    sample=json.loads(next((out/"decision/nodes").glob("*/sample-trips.json")).read_bytes())
+    assert len(sample["map_cases"])==len(sample["results"]) and all(set(x["cases"])=={"S0","S2"} for x in sample["map_cases"])
     return out,json.loads((out/"decision/decision-manifest.json").read_bytes())
 
 def test_synthetic_pbf_single_then_pair_resumes_only_completed_city(tmp_path):

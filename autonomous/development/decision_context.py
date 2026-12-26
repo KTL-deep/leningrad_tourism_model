@@ -90,7 +90,8 @@ def write_evidence(city,portfolio,trip,regional,path,*,cache=None,pbf=None):
     write_csv(path/"sample-trips.csv", [dict(case_id=row["id"],a=row["origin_id"],b=row["destination_id"],group=group,mode=mode,**val)
         for row in sample["results"] for group in ("models","ablations","window_relaxations") for mode,val in row[group].items()])
     metrics=ctx["metrics"]
-    return {"city":city["city"],"landmarks":len(metrics["all_ids"]),"attached":len(metrics["attached_ids"]),
+    mapped=sample["map_cases"] if g is not None else []
+    return {"map_cases":mapped,"city":city["city"],"landmarks":len(metrics["all_ids"]),"attached":len(metrics["attached_ids"]),
             "direct":len(metrics["direct_ids"]),"conditional":len(metrics["conditional_ids"]),
             "known":metrics["coverage"]["both_within"]["n_known"],"both":metrics["coverage"]["both_within"]["n_within"],
             "directed_edges_removed_by_shadow":-edge["delta_graph"]["graph_directed_edges"] if edge["delta_graph"] is not None else None,
