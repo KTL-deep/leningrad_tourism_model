@@ -24,9 +24,9 @@ class Multi(unittest.TestCase):
             mf.write_text(json.dumps({'method_url':'https://example.test/method','root_city':'one','cities':[
                 entry(root,'Synthetic <one>','one'),entry(root,'Synthetic two','two')]}))
             out=root/'site'; export(mf,out)
-            index=(out/'index.html').read_text()
+            index=(out/'index.html').read_text(encoding="utf-8")
             self.assertIn('href="./cities/two.html"',index)
-            page=(out/'cities/two.html').read_text()
+            page=(out/'cities/two.html').read_text(encoding="utf-8")
             self.assertIn('href="../index.html"',page)
             self.assertIn('href="./one.html"',page)
             self.assertIn('Synthetic &lt;one&gt;',page)

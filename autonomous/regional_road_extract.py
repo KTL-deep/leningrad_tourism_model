@@ -1,6 +1,7 @@
 """Write a real reproducible OSM road derivative; no remote requests."""
 from __future__ import annotations
 
+import sys
 import argparse
 from collections import Counter
 import hashlib
@@ -157,7 +158,7 @@ def extract(pbf,reports_dir,destination,scratch,progress=print):
             index=Path(tmp)/"source-node-locations"
             progress("cold_regional_osm_derivative")
             RoadObservations().apply_file(osmium.io.File(str(pbf),"pbf"), locations=True,
-                                         idx="sparse_file_array,"+str(index),
+                                         idx=("sparse_file_array" if sys.platform=="win32" else "sparse_file_array,"+str(index)),
                                          filters=[osmium.filter.KeyFilter("barrier","access","vehicle","motorcar","motor_vehicle",
                                                                            "ford","amenity","railway","highway","type",*sorted(BARRIER_KEYS))])
             emit({"kind":"complete","counts":dict(stats)})

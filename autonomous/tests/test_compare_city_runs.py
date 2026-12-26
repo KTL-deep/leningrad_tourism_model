@@ -71,12 +71,12 @@ class AuditTests(unittest.TestCase):
                "--unavailable","Тихвин=Надёжный цифровой контур отсутствует.",
                "--out",str(self.path/"summary.json"),"--markdown",str(self.path/"compare.md")]
         self.assertEqual(audit.main(seq), 0)
-        out=json.loads((self.path/"summary.json").read_text())
+        out=json.loads((self.path/"summary.json").read_text(encoding="utf-8"))
         self.assertEqual(out["scope"]["unavailable_cities"], 1)
         self.assertEqual(out["cities"][0]["assessment"]["share_percent"]["unknown"], 50.0)
         self.assertEqual(out["cities"][0]["scenario_status"], "no_modeled_pairs")
         self.assertEqual(out["unavailable"][0]["scenario_status"], "unavailable_input")
-        self.assertIn("0 / 2 (0.00%)", (self.path/"compare.md").read_text())
+        self.assertIn("0 / 2 (0.00%)", (self.path/"compare.md").read_text(encoding="utf-8"))
         self.assertEqual(audit.main(seq), 2)  # refuses to overwrite
 
     def test_cohort_blocks_duplicate_and_incomplete(self):
@@ -143,7 +143,7 @@ class AuditTests(unittest.TestCase):
 
     @unittest.skipUnless("VYBORG_AUDIT_REAL_JSON" in os.environ,"optional approved real export")
     def test_actual_scenario_arithmetic_geometry_and_related_same_edges(self):
-        data=json.loads(Path(os.environ["VYBORG_AUDIT_REAL_JSON"]).read_text())
+        data=json.loads(Path(os.environ["VYBORG_AUDIT_REAL_JSON"]).read_text(encoding="utf-8"))
         out=audit.assemble([self.put(data)],allow_legacy_rounding=True)
         self.assertEqual(out["cities"][0]["name"],"Выборг")
         self.assertGreaterEqual(out["cities"][0]["scenario_counts"]["lower_tagged_stairs"],1)

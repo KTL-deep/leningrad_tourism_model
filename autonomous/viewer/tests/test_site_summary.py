@@ -15,10 +15,10 @@ class SummaryTest(unittest.TestCase):
     save = test_export_regional.ExportTest.save
 
     def test_slim_site_measures_and_unknown(self):
-        manifest = json.loads(self.config.read_text())
+        manifest = json.loads(self.config.read_text(encoding="utf-8"))
         entry = manifest["cities"][0]
         path = self.config.parent / entry["report"]
-        raw = json.loads(path.read_text())
+        raw = json.loads(path.read_text(encoding="utf-8"))
         raw["city_development"]["scenarios"][1] = {
             "id": "S1", "kind": "lower_tagged_stairs", "title": "</script> alternative",
             "reason": "A modeled route, not a new road",
@@ -28,8 +28,8 @@ class SummaryTest(unittest.TestCase):
         self.save(self.config, manifest)
         out = self.root / "slim"
         build(self.config, out)
-        data = json.loads((out / "summary.json").read_text())
-        html = (out / "index.html").read_text()
+        data = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+        html = (out / "index.html").read_text(encoding="utf-8")
         self.assertIn("Было", html)
         self.assertIn("Стало", html)
         self.assertIn('id="scenario-map"', html)
