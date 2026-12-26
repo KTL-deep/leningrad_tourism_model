@@ -197,10 +197,11 @@ def main(argv=None):
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument("--evidence-zip",type=Path);group.add_argument("--pbf",type=Path);group.add_argument("--latest",action="store_true");group.add_argument("--calculated-run",type=Path)
     p.add_argument("--out",type=Path,required=True);p.add_argument("--summary-reference",type=Path)
-    p.add_argument("--graph-pbf",type=Path,help="Exact PBF for postprocessing an existing calculation and its cache");p.add_argument("--as-of");p.add_argument("--sha256");p.add_argument("--cache",type=Path)
+    p.add_argument("--graph-pbf",type=Path,help="Exact PBF for postprocessing an existing calculation and its cache");p.add_argument("--resume-checkpoints",type=Path);p.add_argument("--as-of");p.add_argument("--sha256");p.add_argument("--cache",type=Path)
     p.add_argument("--city",action="append",choices=CITIES)
     a=p.parse_args(argv)
     try:
+        require(a.resume_checkpoints is None or a.pbf is not None,"Use resume only with pinned --pbf")
         require(a.graph_pbf is None or a.calculated_run is not None,"--graph-pbf is only for verified postprocessing")
         if a.latest:
             require(not (a.as_of or a.sha256 or a.summary_reference),"The latest run must not claim historical equality")
@@ -218,7 +219,7 @@ def main(argv=None):
             return replay(a.evidence_zip,a.out,a.summary_reference)
         require(a.as_of and a.sha256 and a.cache and not a.summary_reference, "Use --sha256, --as-of and --cache with --pbf")
         code = regional_main(["--develop","--out",str(a.out),"--cache",str(a.cache),"--pbf",str(a.pbf),
-            "--archive-as-of",a.as_of,"--archive-sha256",a.sha256,*[v for c in (a.city or []) for v in ("--city",c)]])
+            "--archive-as-of",a.as_of,"--archive-sha256",a.sha256,*(["--resume-checkpoints",str(a.resume_checkpoints)] if a.resume_checkpoints else []),*[v for c in (a.city or []) for v in ("--city",c)]])
         return code if code else process_calculated_run(a.out,a.out/"decision",a.cache,a.pbf)
     except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as error:
         print("Rejected:",error,file=sys.stderr);return 2

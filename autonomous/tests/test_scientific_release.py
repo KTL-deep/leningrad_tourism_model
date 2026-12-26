@@ -127,3 +127,21 @@ def test_config_has_exact_unicode_city_names_and_detects_parameter_drift():
     thesis.check_experiment(c,t)
     c["methodology"]["walking_speed_m_s"]=1.5
     with pytest.raises(ValueError):thesis.check_experiment(c,t)
+
+def test_great_circle_control_uses_existing_endpoints_and_same_visits():
+    from development.timeline_evidence import geometrical_control
+    p={"visit_min":45,"meal_min":30}
+    r=geometrical_control({"status":"structural_only_unknown_hours","legs":[{"line":[[30,60],[30,60]],"walk_seconds":3000}]*3},p,1.25)
+    assert r["straight_seconds_plus_dwell"]==4500 and r["network_seconds_plus_dwell"]==13500
+    assert r["straight_fits_180"] is True and r["network_fits_180"] is False
+    assert geometrical_control({"status":"no_path","legs":[]},p,1.25)["network_seconds_plus_dwell"] is None
+
+def test_resume_requires_same_city_digest_snapshot_and_limits(tmp_path):
+    import city_checkpoints as cp
+    opts=cp.profile("Луга","ЛО","a"*64,"stamp","b"*64,24,16)
+    city={"city":"Луга","methodology":{"code_sha256":"b"*64},"sources":{"pbf":{"sha256":"a"*64}}}
+    raw=wf.canon(city)+b"\n";cp.write(tmp_path,opts,city,raw)
+    assert cp.load(tmp_path,opts)==(city,raw)
+    with pytest.raises(ValueError):cp.load(tmp_path,opts|{"max_pairs":2})
+    doc=cp.checkpoint_path(tmp_path,"Луга");v=json.loads(doc.read_bytes());v["report_utf8"]+=" ";doc.write_bytes(wf.canon(v))
+    with pytest.raises(ValueError):cp.load(tmp_path,opts)

@@ -162,12 +162,30 @@ def run_fresh(repo, cities, pbf, cache, opts, out):
         pbf, record = runner.get_default_pbf(cache / "provider")
         require(proof(pbf) == {k: record[k] for k in ("sha256", "size")}, "Provider PBF mismatch")
         emit(out / "provider.json", record)
+    import city_checkpoints as checkpoints
+    resume=getattr(opts,"resume_checkpoints",None)
+    if resume is not None:
+        require(resume.is_dir() and opts.archive_sha256 and pbf is not None, "Resuming requires checkpoint folder and explicit pinned PBF")
+        require(proof(pbf)["sha256"]==opts.archive_sha256,"Checkpoint PBF bytes differ")
+    method=runner.implementation_fingerprint()[0] if opts.archive_sha256 else None
     results, failures = {}, {}
     for number, name in enumerate(cities, 1):
         try:
             with (out / f"city-{number:02d}.log").open("x", encoding="utf-8") as log:
                 from unittest.mock import patch
                 from contextlib import nullcontext
+                conditions=checkpoints.profile(name,opts.region,opts.archive_sha256,opts.archive_as_of,method,
+                                               opts.max_pairs,opts.max_fragility_edges) if method else None
+                cached=checkpoints.load(resume,conditions) if resume is not None else None
+                if cached is not None:
+                    doc,raw=cached
+                    validate_city(name,doc)
+                    require(doc["archive_replay"]["reference_as_of_utc"]==opts.archive_as_of,"Checkpoint reference time differs")
+                    verify_layers(doc,[cache])
+                    checkpoints.write(out/"city-checkpoints",conditions,doc,raw)
+                    results[name]=cached
+                    print("resume_verified_city_and_layers",file=log,flush=True)
+                    continue
                 with (patch.object(runner, "prepare_layers", cached_only) if opts.require_cached_layers else nullcontext()):
                     doc = runner.run(name, opts.region, cache, pbf, opts.max_age_days,
                                  opts.max_pairs, opts.max_fragility_edges,
@@ -175,7 +193,10 @@ def run_fresh(repo, cities, pbf, cache, opts, out):
                                  **({"archive_as_of": opts.archive_as_of,
                                      "archive_sha256": opts.archive_sha256}
                                     if opts.archive_as_of else {}))
-            results[name] = doc, canon(doc) + b"\n"
+            raw=canon(doc)+b"\n"
+            if conditions is not None:
+                checkpoints.write(out/"city-checkpoints",conditions,doc,raw)
+            results[name] = doc, raw
         except Exception as error:
             failures[name] = {"error_kind": type(error).__name__, "reason": str(error)}
     return results, failures, pbf
@@ -497,6 +518,7 @@ def main(argv=None):
     p.add_argument("--cache", type=Path, default=Path("data/cache/direct-pbf"))
     p.add_argument("--require-cached-layers", action="store_true", help="Reject cache misses without a cold PBF parse")
     p.add_argument("--layers-cache", type=Path, action="append", default=[])
+    p.add_argument("--resume-checkpoints", type=Path, help="Reuse complete verified checkpoint(s) with the exact archived PBF in a new output directory")
     p.add_argument("--reuse-city-reports", type=Path)
     portfolio = p.add_mutually_exclusive_group()
     portfolio.add_argument("--portfolios", type=Path, help="Existing bound city_portfolios.py outputs")
@@ -531,6 +553,7 @@ def main(argv=None):
         p.error("--operating-conditions requires --develop")
     opts.build_site = opts.build_site or opts.develop
     try:
+        require(not opts.resume_checkpoints or (opts.archive_sha256 and not opts.reuse_city_reports), "Use resume only for a pinned, non-replay calculation")
         require(opts.max_age_days > 0 and opts.max_pairs > 0 and opts.max_fragility_edges >= 0,
                 "Invalid runtime limits")
         require(bool(opts.archive_as_of) == bool(opts.archive_sha256) and
