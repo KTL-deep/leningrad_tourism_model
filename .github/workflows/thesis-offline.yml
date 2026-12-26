@@ -18,7 +18,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --only-binary=:all: --require-hashes -r ${{ matrix.lock }}
+      - name: Install hash-locked platform wheels
+        run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r ${{ matrix.lock }}
       - run: python -B -m pytest -q -rs autonomous --junitxml=tests.xml
       - uses: actions/upload-artifact@v4
         if: always()

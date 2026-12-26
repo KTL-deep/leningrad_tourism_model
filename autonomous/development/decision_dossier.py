@@ -131,6 +131,18 @@ def dossier(city,portfolio,trip):
                                "control_walk_seconds":control.get("walk_seconds"),"walk_seconds":value.get("walk_seconds"),
                                "total_seconds":value.get("total_seconds"),"uses_site":value.get("uses_hypothetical_service"),
                                "confirmed_trip":False,"compare_same_case":trip.get("source_case_id")})
+    for card in cards:
+        k=card["id"];ref=trip["packages"]["S1"].get("spatial_reference")
+        card["spatial_reference"]={"route_edge":ref if k in ("S1","S3") else None,
+            "site_id":((trip["packages"]["S2"].get("site") or {}).get("id") if k in ("S2","S3") else None)}
+        card["verification"]=("сверить направленную линию и фактическую проходимость" if k=="S1" else
+            "сверить функцию площадки, вход, режим и условия размещения" if k=="S2" else
+            "независимо проверить оба условия; не приписывать обычное перестроение пакету" if k=="S3" else "сохранить неизменный контроль")
+        if k=="S3":
+            parts=cards[1:3]
+            card["actions"]=[x for c in parts for x in c["actions"]]
+            card["owner_proposed"]="; ".join(c["owner_proposed"] for c in parts if c["owner_proposed"]) or None
+            card["conditions"]=list(dict.fromkeys([*card["conditions"],*(x for c in parts for x in c["conditions"])]))
     tested=controls(sites,arrival)
     for row in tested:
         actual=next((p for p in portfolio["packages"] if p.get("kind")=="hypothetical_food_service" and len(p["site_ids"])==row["k"]),None)
