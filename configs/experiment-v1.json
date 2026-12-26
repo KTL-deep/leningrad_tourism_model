@@ -1,0 +1,36 @@
+{
+  "schema": "tourism-node-experiment/1",
+  "scope": "technical_working_profile_not_supervisor_approval",
+  "cities": [
+    "Выборг",
+    "Приозерск",
+    "Кингисепп",
+    "Луга",
+    "Лодейное Поле",
+    "Тихвин"
+  ],
+  "spatial": {
+    "threshold_minutes": 15,
+    "walking_speed_m_s": 1.25,
+    "attachment_limit_m": 50,
+    "buffer_m": 5000
+  },
+  "primary_outcome": "both_within",
+  "denominators": {
+    "all": "all unique OSM landmarks in the fixed city cohort",
+    "known": "landmarks with both baseline axes classifiable"
+  },
+  "control": "same network, normal adaptive routing; do not credit routes already available",
+  "resource": "number of additional service sites, not rubles",
+  "decision": [
+    "unknown",
+    "no_modeled_gain",
+    "conditional_gain"
+  ],
+  "not_measured": [
+    "tourist_flow",
+    "revenue",
+    "implementation_cost",
+    "realised_effect"
+  ]
+}
